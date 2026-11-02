@@ -545,7 +545,7 @@ class TestMultipleViolationsAlphabeticOrder:
 
 
 class TestExtensionUnresolved:
-    def test_field_behavior_proto_absent_emits_warning_and_skips(
+    def test_an_annotated_field_without_the_extension_emits_warning_and_skips(
         self, tmp_path: Path,
     ) -> None:
         """A field whose options hold bytes at 1052, in a pool without
@@ -557,7 +557,7 @@ class TestExtensionUnresolved:
         annotation whose extension it cannot resolve. So the set is
         hand-built (``_annotated_file``, at the end of this module), and
         no file in it declares the extension. A field with no such bytes
-        records nothing; see the next test but one.
+        records nothing (``test_a_field_without_the_annotation_records_nothing``).
         """
         report = _run_set(
             tmp_path, [_annotated_file("user/msg.proto", [_REQUIRED_AT_1052])],

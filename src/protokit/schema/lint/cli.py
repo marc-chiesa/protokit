@@ -1004,7 +1004,7 @@ def _main_impl(
                 err=True,
             )
         result = _load_sets_holding_back_protobuf_warnings(inputs)
-    result = _each_root_once(result)  # E04-C4; after the R8 count above
+    result = _each_root_once(result)
     # Build the engine and load BUILTIN_PACKS first, then any user
     # packs supplied via --rule-pack. The order matters because
     # user packs collide on rule_id with built-in packs surface as
@@ -1618,12 +1618,8 @@ import warnings  # noqa: E402
 def _each_root_once(result: CompileResult) -> CompileResult:
     """``result`` listing each root file once, in the order first named (E04-C4).
 
-    ``lint --proto a.proto a.proto`` compiles ``a.proto`` once, but the compile
-    helpers list a root once for each time it was named, so the engine walked
-    it twice and printed every finding twice. Called after the R8 count above,
-    which compares the names given with the roots that came back and needs the
-    repeats to count right. A descriptor set's loader already drops a repeated
-    file, so there this changes nothing.
+    The compile helpers list a root once for each time it was named. Call this
+    after ``_main_impl``'s R8 missing-root count, which needs the repeats.
     """
     roots = tuple(dict.fromkeys(result.root_files))
     if roots == result.root_files:
@@ -1644,22 +1640,19 @@ def _refuse_unknown_profiles(
 ) -> None:
     """Exit 2 naming every selected profile name protokit does not know (C18-C1, C18-C2).
 
-    The guard above refuses a selection only when it selects no rule at all.
-    So a misspelled name beside a valid one was dropped without a word, and a
-    custom annotation rule, whose rules join every selection, let even a name
-    that was wrong on its own through: the run linted with the custom rules
-    alone. A name is known when a pack protokit ships declares it, whether or
-    not ``--no-builtin-rules`` loaded that pack, when a loaded pack declares it
+    A name is known when a pack protokit ships declares it, whether or not
+    ``--no-builtin-rules`` loaded that pack, when a loaded pack declares it
     (``profiles_per_name`` holds each name's rules in the loaded packs), or when
     it is in :data:`_PROFILES_WITHOUT_RULES`. The custom rules declare only
-    shipped names. The default profile lint selects when none is written is
-    therefore always known.
+    shipped names, and the default profile lint selects when none is written is
+    always known. A selection with no rule at all is ``_main_impl``'s
+    all-unknown guard's, which runs first.
 
     Every interpolated slot is sanitized: the per-pack lines print names a pack
     wrote, below which a stable ``error[lint-...]:`` line follows.
     """
     shipped = _PROFILES_WITHOUT_RULES.union(
-        *_declared_profiles_per_pack(tuple(BUILTIN_PACKS)).values(),
+        *_declared_profiles_per_pack(BUILTIN_PACKS).values(),
     )
     unknown = [
         name

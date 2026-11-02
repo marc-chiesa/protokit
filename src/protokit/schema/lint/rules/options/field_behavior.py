@@ -64,7 +64,7 @@ When the compile pool has no ``google.api.field_behavior``,
 ``pool.FindExtensionByName`` raises ``KeyError`` and the rule checks
 nothing. For a field whose options hold bytes at 1052 that no extension
 in the pool takes, it records a deduplicated ``extension_unresolved``
-runtime warning, which makes the run incomplete (exit 2) since 0.17.0.
+runtime warning.
 
 **Registration (0.5.0 delivery boundary):** the rule pack is
 registered in ``BUILTIN_PACKS`` alongside ``deprecated_replacement``.
@@ -365,21 +365,15 @@ _FIELD_BEHAVIOR_NUMBER: int = 1052
 
 
 def _record_skip_if_annotated(ctx: FieldLintContext) -> None:
-    """Record ``extension_unresolved`` only for a field the rule could have checked (V35).
-
-    The compile pool has no ``google.api.field_behavior``, so the rule checks
-    nothing on this field. That is a skip only when the field's options hold
-    bytes at 1052 that no extension in the pool takes. Without them the field
-    carries no annotation to check, and bytes another extension takes are that
-    option's, which this rule never reads. Until 0.17.0 the rule recorded the
-    skip for every file in such a pool, which kept the category out of the
-    analysis-incomplete gate: nearly every run would have exited 2.
-    """
-    if _holds_field(options_of(ctx.field), _FIELD_BEHAVIOR_NUMBER) and not _number_taken(ctx):
+    """Record ``extension_unresolved`` only for a field the rule could have checked (V35)."""
+    if not ctx.field.has_options:
+        return
+    annotated = _holds_field(options_of(ctx.field), _FIELD_BEHAVIOR_NUMBER)
+    if annotated and not _another_extension_takes_the_number(ctx):
         _emit_unresolved_extension(ctx)
 
 
-def _number_taken(ctx: FieldLintContext) -> bool:
+def _another_extension_takes_the_number(ctx: FieldLintContext) -> bool:
     """Whether an extension in the compile pool takes field 1052 of ``FieldOptions``."""
     try:
         field_options = ctx.pool.FindMessageTypeByName("google.protobuf.FieldOptions")

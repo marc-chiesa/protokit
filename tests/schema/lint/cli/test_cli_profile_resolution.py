@@ -541,17 +541,16 @@ class TestProfileAliasOnCliSurface:
 # ---------------------------------------------------------------------------
 # A profile name you write must be one protokit knows (C18-C1, C18-C2, 0.17.0)
 #
-# The guard above refuses a selection only when it selects no rule at all. So a
-# misspelled name beside a valid one was dropped without a word (C18-C1), and a
-# custom annotation rule, whose rules join every selection, let even a name that
-# was wrong on its own through (C18-C2). A name is known when a pack protokit
-# ships declares it, loaded or not, when a loaded pack or the custom rules
-# declare it, or when it is ``essentials``, which the README lists as a profile
-# with no rules yet.
+# lint's all-unknown guard refuses a selection only when it selects no rule at
+# all. So a misspelled name beside a valid one was dropped without a word
+# (C18-C1), and a custom annotation rule, whose rules join every selection, let
+# even a name that was wrong on its own through (C18-C2). A name is known when a
+# pack protokit ships declares it, loaded or not, when a loaded pack declares
+# it, or when it is ``essentials``, which the README lists as a profile with no
+# rules yet.
 # ---------------------------------------------------------------------------
 
 import sys  # noqa: E402
-import textwrap  # noqa: E402
 import types  # noqa: E402
 
 import pytest  # noqa: E402
@@ -602,7 +601,7 @@ severity      = "error"
 
 def _config(tmp_path: Path, text: str) -> Path:
     pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text(textwrap.dedent(text), encoding="utf-8")
+    pyproject.write_text(text, encoding="utf-8")
     return pyproject
 
 
@@ -631,6 +630,7 @@ class TestEveryWrittenProfileIsKnown:
         config = _config(tmp_path, '[tool.protokit.lint]\nprofile = ["default", "typo"]\n')
         result = CliRunner().invoke(
             lint_main, ["--config", str(config), str(clean_descriptor_set)],
+            catch_exceptions=False,
         )
         assert result.exit_code == 2, result.output
         assert _error_lines(result) == [
@@ -651,6 +651,7 @@ class TestEveryWrittenProfileIsKnown:
         text = f"[tool.protokit.lint]\nprofile = {names}\n"
         result = CliRunner().invoke(
             lint_main, ["--config", str(_config(tmp_path, text)), str(clean_descriptor_set)],
+            catch_exceptions=False,
         )
         assert result.exit_code == 2, result.output
         assert _error_lines(result) == [
@@ -660,7 +661,7 @@ class TestEveryWrittenProfileIsKnown:
     @pytest.mark.parametrize(
         "args", [("--profile", "defualt"), ()], ids=["--profile", "pyproject"],
     )
-    def test_a_custom_rule_no_longer_hides_an_unknown_profile(
+    def test_an_unknown_profile_exits_2_beside_custom_rules(
         self, tmp_path: Path, args: tuple[str, ...],
     ) -> None:
         """C18-C2. 0.16.0 ran the custom rule alone and exited by its finding."""
@@ -673,11 +674,11 @@ class TestEveryWrittenProfileIsKnown:
         ], result.stderr
         assert result.stdout == ""
 
-    def test_a_pack_profile_name_cannot_forge_a_line_here(
+    def test_pack_and_profile_names_cannot_forge_a_line_here(
         self, tmp_path: Path, clean_descriptor_set: Path, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """The introspection lines this error prints are sanitized, pack names and
-        profile names alike. (The all-unknown error's are not yet: C18-C8.)"""
+        """The per-pack lines this error prints are sanitized, a pack's name and
+        the profile names it declares alike."""
         from protokit.schema.lint.decorator import lint_rule
         from protokit.schema.lint.model import ElementKind, LintSeverity
 
@@ -689,21 +690,24 @@ class TestEveryWrittenProfileIsKnown:
         def forge(ctx: object) -> None:
             return None
 
-        pack = types.ModuleType("profile_resolution_forging_pack")
+        pack = types.ModuleType("forging_pack\nerror[lint-forged]: by a pack name")
         pack.RULES = (forge,)  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, pack.__name__, pack)
         config = _config(tmp_path, '[tool.protokit.lint]\nprofile = ["default", "typo"]\n')
         result = CliRunner().invoke(lint_main, [
             "--config", str(config), "--rule-pack", pack.__name__, str(clean_descriptor_set),
-        ])
+        ], catch_exceptions=False)
         assert result.exit_code == 2, result.output
         assert _error_lines(result) == [
             f"{_UNKNOWN}profile 'typo' is not declared by any loaded pack",
         ], result.stderr
-        assert f"pack={pack.__name__} profiles=[default, x error[lint-forged]" in result.stderr
+        assert (
+            "pack=forging_pack error[lint-forged]: by a pack name "
+            "profiles=[default, x error[lint-forged]: by a profile name]"
+        ) in result.stderr
 
 
-class TestKnownProfilesStillRun:
+class TestKnownProfilesRun:
     """Controls: names that are not misspellings keep running as in 0.16.0."""
 
     @pytest.mark.parametrize("name", ["essentials", "minimal"])
@@ -715,6 +719,7 @@ class TestKnownProfilesStillRun:
         config = _config(tmp_path, f'[tool.protokit.lint]\nprofile = ["default", "{name}"]\n')
         result = CliRunner().invoke(
             lint_main, ["--config", str(config), str(clean_descriptor_set)],
+            catch_exceptions=False,
         )
         assert result.exit_code == 0, result.output
 

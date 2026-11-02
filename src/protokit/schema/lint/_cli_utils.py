@@ -756,10 +756,8 @@ def _holding_a_file(
 
     An empty file parses as a set with no file in it, and so do bytes holding
     only fields a ``FileDescriptorSet`` does not declare (``b"\\x10\\x01"``).
-    Loaded as such, the input contributed nothing and lint exited 0 having
-    linted none of it. Each input must hold a file, as each ``.proto`` named
-    with ``--proto`` must come back from the compile (R8). Appended here, below
-    every line the published docs cite.
+    Each input must hold a file, as each ``.proto`` named with ``--proto`` must
+    come back from the compile (R8).
     """
     if not fds.file:
         error_exit_with_code(

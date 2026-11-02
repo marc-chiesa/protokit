@@ -881,14 +881,11 @@ class TestStatisticsFooter:
         """All-zero severity counts → no severity rows, but the footer
         marker should still indicate statistics ran.
 
-        Note (V35, 0.17.0): ``options/field-behavior-consistent`` is in
-        the ``default`` profile. From D6d U5 until 0.17.0 it recorded an
-        ``extension_unresolved`` runtime warning for every file whose
-        compile pool lacked ``google/api/field_behavior.proto``, so this
-        fixture printed a ``runtime-warnings: 1`` row. It now records one
-        only for a field whose options hold the extension's bytes, so a
-        clean schema prints no row. The row itself stays covered by
-        ``TestStatisticsRows``.
+        No ``runtime-warnings:`` row either. 0.16.0 printed one here,
+        because ``options/field-behavior-consistent`` recorded
+        ``extension_unresolved`` for every file whose compile pool lacked
+        ``google/api/field_behavior.proto`` (V35). The row itself is covered
+        by ``TestStatisticsRows``.
         """
         result = CliRunner().invoke(
             lint_main,
@@ -896,31 +893,16 @@ class TestStatisticsFooter:
         )
         assert result.exit_code == 0, result.output
         assert "statistics:" in result.stdout
-        # No severity rows because zero severity-bearing findings.
-        # Use splitlines + startswith on the 2-space-indented row
-        # prefix so the structural ``runtime-warnings:`` row (also
-        # 2-space indented) does NOT satisfy a substring containment
-        # check, and so a future indent-width change in the cli's
-        # statistics-footer rendering fails loudly (a containment
-        # check could pass silently when the indent changes).
-        rows = [
-            line for line in result.stdout.splitlines()
-            if line.startswith("  ")
-        ]
+        # Rows are matched on the stripped line, so a change to the footer's
+        # indent cannot make these absence checks pass vacuously.
+        rows = [line.strip() for line in result.stdout.splitlines()]
         severity_rows = [
-            row for row in rows
-            if row.startswith(("  warnings:", "  errors:", "  info:"))
+            row for row in rows if row.startswith(("warnings:", "errors:", "info:"))
         ]
         assert severity_rows == [], (
-            f"unexpected severity rows in clean-input statistics: "
-            f"{severity_rows!r}"
+            f"unexpected severity rows in clean-input statistics: {severity_rows!r}"
         )
-        # No runtime-warnings row either: a schema that never uses
-        # ``google.api.field_behavior`` gives the rule nothing to skip.
-        runtime_rows = [
-            row for row in rows
-            if row.startswith("  runtime-warnings:")
-        ]
+        runtime_rows = [row for row in rows if row.startswith("runtime-warnings:")]
         assert runtime_rows == [], (
             f"a clean schema recorded runtime warnings; got {runtime_rows!r}"
         )

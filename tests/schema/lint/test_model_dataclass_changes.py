@@ -199,7 +199,7 @@ class TestIncompleteAnalysisCategoryClassification:
         assert not (gated & advisory), gated & advisory
         assert not (deferred & advisory), deferred & advisory
 
-    def test_gated_set_is_exactly_the_declared_five(self) -> None:
+    def test_gated_set_is_exactly_the_declared_members(self) -> None:
         """Pins the gate's current membership so widening it is a
         deliberate, reviewed act rather than a drive-by edit.
 

@@ -46,8 +46,8 @@ Pinned here:
   is skipped the same way. The user configured that rule at
   ``severity = "error"``, and a method without the annotation is exactly what
   it reports, so in 0.16.0 a schema that violated it exited 0. The pin asserts
-  exit 2 for both spellings, and the KTD8 pair below asserts that the gate
-  follows the rules the profile selects, not what ``--min-severity`` shows.
+  exit 2 for both spellings, and the ``--min-severity`` pair below asserts that
+  the gate follows the rules the profile selects, not what that floor shows.
   The worked example's own test,
   ``test_parenthesized_option_skips_the_rule_and_exits_2_v36`` in
   ``tests/schema/lint/cli/test_d6d_custom_annotation_example.py``, holds the
@@ -343,7 +343,7 @@ def test_v35_bytes_another_extension_takes_at_1052_record_no_skip(tmp_path: Path
 
 # ---------------------------------------------------------------------------
 # V36 — custom_annotation_extension_unresolved: a configured rule that never
-# ran, exit 0 on a schema that violates it
+# ran exits 2 (0.16.0: exit 0 on a schema that violates it)
 # ---------------------------------------------------------------------------
 
 _AUDIT_OPTION = "acme.v1.audit_level"
@@ -436,8 +436,8 @@ def test_v36_unresolved_custom_rule_is_skipped_and_recorded_control(
 ) -> None:
     """The premise of the pin: the same schema, and the rule reports nothing.
 
-    Says nothing about the exit code, so it keeps passing once the category is
-    gated. If it fails, the pin below has lost the skip it is about and needs
+    Says nothing about the exit code, so it passes whether or not the category
+    is gated. If it fails, the pin below has lost the skip it is about and needs
     re-triage: accepting the parenthesised spelling, for one, would run the
     rule and leave that pin failing on an exit 1 it was never written for.
     """
@@ -469,7 +469,7 @@ def test_v36_unresolved_error_severity_custom_rule_exits_2(tmp_path: Path, optio
 def test_v36_a_selected_rule_that_skipped_exits_2_whatever_min_severity_hides(
     tmp_path: Path,
 ) -> None:
-    """KTD8: the gate follows the rules the profile selects.
+    """The gate follows the rules the profile selects.
 
     A warning-level rule under ``--min-severity error`` still runs; the floor
     only drops its findings from view (the control below shows them dropped).

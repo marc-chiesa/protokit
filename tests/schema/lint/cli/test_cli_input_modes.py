@@ -1092,7 +1092,7 @@ class TestDescriptorSetHoldingNoFile:
     def test_a_set_holding_no_file_is_bad_input(self, tmp_path: Path, data: bytes) -> None:
         empty = tmp_path / "empty.pb"
         empty.write_bytes(data)
-        result = CliRunner().invoke(lint_main, [str(empty)])
+        result = CliRunner().invoke(lint_main, [str(empty)], catch_exceptions=False)
         assert result.exit_code == 2, result.output
         assert f"error[lint-bad-input]: {empty}: " in result.stderr
 
@@ -1100,7 +1100,7 @@ class TestDescriptorSetHoldingNoFile:
         clean = _write_set(tmp_path / "clean.pb", _DEP)
         empty = tmp_path / "empty.pb"
         empty.write_bytes(b"")
-        result = CliRunner().invoke(lint_main, [str(clean), str(empty)])
+        result = CliRunner().invoke(lint_main, [str(clean), str(empty)], catch_exceptions=False)
         assert result.exit_code == 2, result.output
         assert f"error[lint-bad-input]: {empty}: " in result.stderr
         assert f"{clean}:" not in result.stderr
@@ -1110,7 +1110,9 @@ class TestDescriptorSetHoldingNoFile:
         """The refusal comes before the engine, as every input error does."""
         empty = tmp_path / "empty.pb"
         empty.write_bytes(b"")
-        result = CliRunner().invoke(lint_main, [str(empty), "--format", fmt])
+        result = CliRunner().invoke(
+            lint_main, [str(empty), "--format", fmt], catch_exceptions=False,
+        )
         assert result.exit_code == 2, result.output
         assert result.stdout == ""
 
@@ -1141,14 +1143,14 @@ class TestDescriptorSetPathCannotForgeLines:
     def test_a_set_that_does_not_parse(self, tmp_path: Path) -> None:
         bad = tmp_path / _FORGED_SET_NAME
         bad.write_bytes(b"\xff")
-        result = CliRunner().invoke(lint_main, [str(bad)])
+        result = CliRunner().invoke(lint_main, [str(bad)], catch_exceptions=False)
         assert result.exit_code == 2, result.output
         _one_line_error(result, "bad-input")
 
     def test_a_set_holding_no_file(self, tmp_path: Path) -> None:
         empty = tmp_path / _FORGED_SET_NAME
         empty.write_bytes(b"")
-        result = CliRunner().invoke(lint_main, [str(empty)])
+        result = CliRunner().invoke(lint_main, [str(empty)], catch_exceptions=False)
         assert result.exit_code == 2, result.output
         _one_line_error(result, "bad-input")
 
@@ -1156,7 +1158,7 @@ class TestDescriptorSetPathCannotForgeLines:
         orphan = _write_set(
             tmp_path / _FORGED_SET_NAME, _ordered_file("orphan", "Orphan", ("gone", "Gone")),
         )
-        result = CliRunner().invoke(lint_main, [str(orphan)])
+        result = CliRunner().invoke(lint_main, [str(orphan)], catch_exceptions=False)
         assert result.exit_code == 2, result.output
         _one_line_error(result, "missing-imports")
 
@@ -1167,7 +1169,7 @@ class TestDescriptorSetPathCannotForgeLines:
         )
         clash.message_type.add(name="Dep")
         second = _write_set(tmp_path / _FORGED_SET_NAME, clash)
-        result = CliRunner().invoke(lint_main, [str(first), str(second)])
+        result = CliRunner().invoke(lint_main, [str(first), str(second)], catch_exceptions=False)
         assert result.exit_code == 2, result.output
         _one_line_error(result, "pool-conflict")
 
@@ -1177,7 +1179,7 @@ class TestDescriptorSetPathCannotForgeLines:
             _ordered_file("left", "Left", ("right", "Right")),
             _ordered_file("right", "Right", ("left", "Left")),
         )
-        result = CliRunner().invoke(lint_main, [str(cycle)])
+        result = CliRunner().invoke(lint_main, [str(cycle)], catch_exceptions=False)
         assert result.exit_code == 2, result.output
         _one_line_error(result, "pool-conflict")
         assert "import cycle: u8/left.proto -> u8/right.proto -> u8/left.proto" in result.stderr
@@ -1203,14 +1205,15 @@ class TestProtoRootNamedTwice:
         (tmp_path / "bad.proto").write_text(_BAD)
         monkeypatch.chdir(tmp_path)
         flags = ["-I", ".", "--format", "json"]
-        once = CliRunner().invoke(lint_main, ["--proto", "bad.proto", *flags])
-        twice = CliRunner().invoke(lint_main, ["--proto", "bad.proto", second, *flags])
+        invoke = CliRunner().invoke
+        once = invoke(lint_main, ["--proto", "bad.proto", *flags], catch_exceptions=False)
+        twice = invoke(lint_main, ["--proto", "bad.proto", second, *flags], catch_exceptions=False)
         assert (once.exit_code, twice.exit_code) == (1, 1), (once.output, twice.output)
         assert json.loads(once.stdout)["findings"], once.stdout
         assert json.loads(twice.stdout)["findings"] == json.loads(once.stdout)["findings"]
         assert "not linted:" not in twice.stderr
 
-    def test_the_dropped_root_count_still_counts_a_repeated_name(self, tmp_path: Path) -> None:
+    def test_the_dropped_root_count_counts_a_repeated_name(self, tmp_path: Path) -> None:
         """The repeats are dropped after the count: before it, ``a a b`` with
         ``b`` missing would read as two of three dropped."""
         result = TestDroppedProtoRoot._invoke_dropping(
@@ -1231,13 +1234,8 @@ import os  # noqa: E402
 
 class TestFileNameInsideASetCannotForgeLines:
     def test_protobufs_own_warning_does_not_print_the_name(self, tmp_path: Path) -> None:
-        """Under pure-Python, ``DescriptorPool.Add`` warns before it refuses a
-        symbol defined twice, and Python printed that warning with the file's
-        name as the set wrote it: a name holding a newline started a line of
-        its own. Lint's own refusal says the same, sanitized. The run is a
-        child interpreter, because pytest records warnings in-process and the
-        line would never reach stderr here.
-        """
+        """A child interpreter, because pytest records warnings in-process and
+        protobuf's pure-Python ``RuntimeWarning`` would never reach stderr here."""
         import protokit
 
         crafted = descriptor_pb2.FileDescriptorProto(

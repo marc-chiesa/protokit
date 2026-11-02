@@ -445,11 +445,11 @@ class LintRuntimeWarning:
        built-in option-aware rule (e.g.,
        ``options/field-behavior-consistent``) needs a specific
        protobuf extension that is not registered in the compile pool
-       (``pool.FindExtensionByName(option)`` raises ``KeyError``). The
-       typical root cause is that the user's compile inputs do not
-       include the well-known proto that defines the extension (e.g.,
+       (``pool.FindExtensionByName(option)`` raises ``KeyError``) for an
+       element whose options hold that extension's bytes, as in a
+       descriptor set built without the proto that defines it (e.g.,
        ``google/api/field_behavior.proto`` for AIP-203 rules). The
-       rule skips without firing findings and records this warning.
+       rule skips that element and records this warning.
        Carries ``rule_id`` populated (the built-in rule_id); the
        message names the unresolved option path. Emitted at most once
        per (rule_id, file) pair, matching category 6's dedup
