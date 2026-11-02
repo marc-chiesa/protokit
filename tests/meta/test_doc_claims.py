@@ -772,10 +772,10 @@ class TestCompleteReportsWhatTheRunRecorded:
     analysis did not complete"), which reads as a promise that every input
     was analysed. An input skipped without a record leaves both true.
 
-    The two skipped-input tests measure open gaps scheduled for later
-    releases: unknown fields are not compared, and the ``extension_unresolved``
-    warning is not gated. When either closes, its test fails; that is the
-    signal to drop the example from the prose in the same change.
+    The skipped-input test measures a gap still open: unknown fields are not
+    compared. When it closes, the test fails; that is the signal to drop the
+    example from the prose in the same change. The other one, the ungated
+    ``extension_unresolved`` warnings, closed in 0.17.0 (V35, V36).
     """
 
     def test_a_difference_in_unknown_fields_leaves_complete_true(self) -> None:
@@ -822,8 +822,8 @@ class TestCompleteReportsWhatTheRunRecorded:
             ("rule_exception", False),
             ("unloaded_rule", False),
             ("all_files_excluded", False),
-            ("extension_unresolved", True),
-            ("custom_annotation_extension_unresolved", True),
+            ("extension_unresolved", False),
+            ("custom_annotation_extension_unresolved", False),
         ],
     )
     def test_sarif_execution_successful_follows_the_gated_categories(
@@ -857,7 +857,7 @@ class TestCompleteReportsWhatTheRunRecorded:
             "`complete` reports what the run recorded, not what it covered",
             "(unknown fields) are not compared",
             "A run that records it could not finish",
-            "`custom_annotation_extension_unresolved` warnings leave it `true`",
+            "a selected rule that skipped because its extension is not in the compile pool",
         ],
     )
     def test_readme_states_what_the_fields_compute(self, phrase: str) -> None:

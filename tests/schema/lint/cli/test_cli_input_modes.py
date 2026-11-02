@@ -1073,3 +1073,188 @@ class TestCompileDiagnosticsCannotForgeLines:
             result = CliRunner().invoke(lint_main, ["--proto", str(proto)])
         assert "info[lint-compile]: protoxy_fallback: " in result.stderr
         assert _forged_lines(result.stderr) == []
+
+
+# ---------------------------------------------------------------------------
+# A descriptor set holding no file is refused (C13-C1, 0.17.0)
+#
+# An empty file, or bytes that parse as a FileDescriptorSet without a file in
+# it, loaded as a set with nothing to lint, and the run exited 0 with no
+# output. Each input is checked, as each named ``.proto`` must come back from
+# the compile.
+# ---------------------------------------------------------------------------
+
+import json  # noqa: E402
+
+
+class TestDescriptorSetHoldingNoFile:
+    @pytest.mark.parametrize("data", [b"", b"\x10\x01"], ids=["zero-bytes", "unknown-field-only"])
+    def test_a_set_holding_no_file_is_bad_input(self, tmp_path: Path, data: bytes) -> None:
+        empty = tmp_path / "empty.pb"
+        empty.write_bytes(data)
+        result = CliRunner().invoke(lint_main, [str(empty)])
+        assert result.exit_code == 2, result.output
+        assert f"error[lint-bad-input]: {empty}: " in result.stderr
+
+    def test_an_empty_input_beside_one_that_holds_files_is_refused(self, tmp_path: Path) -> None:
+        clean = _write_set(tmp_path / "clean.pb", _DEP)
+        empty = tmp_path / "empty.pb"
+        empty.write_bytes(b"")
+        result = CliRunner().invoke(lint_main, [str(clean), str(empty)])
+        assert result.exit_code == 2, result.output
+        assert f"error[lint-bad-input]: {empty}: " in result.stderr
+        assert f"{clean}:" not in result.stderr
+
+    @pytest.mark.parametrize("fmt", ["json", "sarif", "junit"])
+    def test_no_report_is_written(self, tmp_path: Path, fmt: str) -> None:
+        """The refusal comes before the engine, as every input error does."""
+        empty = tmp_path / "empty.pb"
+        empty.write_bytes(b"")
+        result = CliRunner().invoke(lint_main, [str(empty), "--format", fmt])
+        assert result.exit_code == 2, result.output
+        assert result.stdout == ""
+
+
+# ---------------------------------------------------------------------------
+# A descriptor set's path cannot forge a stable-prefix stderr line (E04-X1,
+# 0.17.0)
+#
+# Every loader error names its input. Four of them printed the path as given,
+# so a newline in it started a line of its own and an ESC reached the terminal.
+# Only the path is crafted here: the files inside each set are plain.
+# ---------------------------------------------------------------------------
+
+#: A lone ESC, not ``\x1b[31m``: click strips CSI sequences from output that is
+#: not a terminal, which would let a test of the ESC pass without the fix.
+_FORGED_SET_NAME = "x\nerror[lint-forged]: y\x1bZ.pb"
+
+
+def _one_line_error(result: Result, code: str) -> None:
+    errors = [line for line in result.stderr.splitlines() if line.startswith("error[lint-")]
+    assert len(errors) == 1, result.stderr
+    assert errors[0].startswith(f"error[lint-{code}]: "), result.stderr
+    assert _forged_lines(result.stderr) == [], result.stderr
+    assert "\x1b" not in result.stderr, result.stderr
+
+
+class TestDescriptorSetPathCannotForgeLines:
+    def test_a_set_that_does_not_parse(self, tmp_path: Path) -> None:
+        bad = tmp_path / _FORGED_SET_NAME
+        bad.write_bytes(b"\xff")
+        result = CliRunner().invoke(lint_main, [str(bad)])
+        assert result.exit_code == 2, result.output
+        _one_line_error(result, "bad-input")
+
+    def test_a_set_holding_no_file(self, tmp_path: Path) -> None:
+        empty = tmp_path / _FORGED_SET_NAME
+        empty.write_bytes(b"")
+        result = CliRunner().invoke(lint_main, [str(empty)])
+        assert result.exit_code == 2, result.output
+        _one_line_error(result, "bad-input")
+
+    def test_a_set_missing_an_import(self, tmp_path: Path) -> None:
+        orphan = _write_set(
+            tmp_path / _FORGED_SET_NAME, _ordered_file("orphan", "Orphan", ("gone", "Gone")),
+        )
+        result = CliRunner().invoke(lint_main, [str(orphan)])
+        assert result.exit_code == 2, result.output
+        _one_line_error(result, "missing-imports")
+
+    def test_a_set_redefining_a_symbol(self, tmp_path: Path) -> None:
+        first = _write_set(tmp_path / "first.pb", _DEP)
+        clash = descriptor_pb2.FileDescriptorProto(
+            name="u8/clash.proto", package="u8", syntax="proto3",
+        )
+        clash.message_type.add(name="Dep")
+        second = _write_set(tmp_path / _FORGED_SET_NAME, clash)
+        result = CliRunner().invoke(lint_main, [str(first), str(second)])
+        assert result.exit_code == 2, result.output
+        _one_line_error(result, "pool-conflict")
+
+    def test_a_set_whose_files_import_each_other(self, tmp_path: Path) -> None:
+        cycle = _write_set(
+            tmp_path / _FORGED_SET_NAME,
+            _ordered_file("left", "Left", ("right", "Right")),
+            _ordered_file("right", "Right", ("left", "Left")),
+        )
+        result = CliRunner().invoke(lint_main, [str(cycle)])
+        assert result.exit_code == 2, result.output
+        _one_line_error(result, "pool-conflict")
+        assert "import cycle: u8/left.proto -> u8/right.proto -> u8/left.proto" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# One ``.proto`` named twice is linted once (E04-C4, 0.17.0)
+#
+# The compile emits the file once, but its roots list a name once per time it
+# was given, so the engine walked the file twice and printed each finding twice.
+# The repeats are dropped after the R8 count, which needs them: it compares the
+# names given with the roots that came back.
+# ---------------------------------------------------------------------------
+
+
+class TestProtoRootNamedTwice:
+    @pytest.mark.parametrize("backend", ["protoxy", "protoc"])
+    @pytest.mark.parametrize("second", ["bad.proto", "./bad.proto"])
+    def test_each_finding_is_reported_once(
+        self, backend: str, second: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _use_backend(backend, monkeypatch)
+        (tmp_path / "bad.proto").write_text(_BAD)
+        monkeypatch.chdir(tmp_path)
+        flags = ["-I", ".", "--format", "json"]
+        once = CliRunner().invoke(lint_main, ["--proto", "bad.proto", *flags])
+        twice = CliRunner().invoke(lint_main, ["--proto", "bad.proto", second, *flags])
+        assert (once.exit_code, twice.exit_code) == (1, 1), (once.output, twice.output)
+        assert json.loads(once.stdout)["findings"], once.stdout
+        assert json.loads(twice.stdout)["findings"] == json.loads(once.stdout)["findings"]
+        assert "not linted:" not in twice.stderr
+
+    def test_the_dropped_root_count_still_counts_a_repeated_name(self, tmp_path: Path) -> None:
+        """The repeats are dropped after the count: before it, ``a a b`` with
+        ``b`` missing would read as two of three dropped."""
+        result = TestDroppedProtoRoot._invoke_dropping(
+            tmp_path, ["a.proto", "a.proto", "b.proto"], keep=("a.proto", "a.proto"),
+        )
+        assert result.exit_code == 2, result.output
+        assert "error[lint-compile-failed]: 1 of 3 " in result.stderr
+        not_linted = [
+            line for line in result.stderr.splitlines() if line.startswith("not linted: ")
+        ]
+        assert [line.split(" (")[0] for line in not_linted] == [
+            f"not linted: {tmp_path / 'b.proto'}",
+        ]
+
+
+import os  # noqa: E402
+
+
+class TestFileNameInsideASetCannotForgeLines:
+    def test_protobufs_own_warning_does_not_print_the_name(self, tmp_path: Path) -> None:
+        """Under pure-Python, ``DescriptorPool.Add`` warns before it refuses a
+        symbol defined twice, and Python printed that warning with the file's
+        name as the set wrote it: a name holding a newline started a line of
+        its own. Lint's own refusal says the same, sanitized. The run is a
+        child interpreter, because pytest records warnings in-process and the
+        line would never reach stderr here.
+        """
+        import protokit
+
+        crafted = descriptor_pb2.FileDescriptorProto(
+            name="a\nerror[lint-forged]: by a file name.proto", package="u8", syntax="proto3",
+        )
+        crafted.message_type.add(name="Dep")
+        clash = _write_set(tmp_path / "clash.pb", _DEP, crafted)
+        env = {
+            **os.environ,
+            "PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION": "python",
+            "PYTHONPATH": str(Path(protokit.__file__).parents[1]),
+        }
+        lint = "from protokit.schema.lint.cli import main; main()"
+        result = subprocess.run(
+            [sys.executable, "-c", lint, "--no-config", str(clash)],
+            capture_output=True, text=True, env=env, check=False,
+        )
+        assert result.returncode == 2, result.stderr
+        assert "error[lint-pool-conflict]: " in result.stderr
+        assert _forged_lines(result.stderr) == [], result.stderr

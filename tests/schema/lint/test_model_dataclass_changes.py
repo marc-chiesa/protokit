@@ -144,15 +144,15 @@ class TestIncompleteAnalysisCategoryClassification:
     """
 
     #: Categories that mean a rule DID NOT RUN but are deliberately not
-    #: gated, for blast radius. U8 moved ``all_files_excluded`` out of this
-    #: bucket and into the gate; these two stayed, because
-    #: ``extension_unresolved`` fires on nearly every run whose inputs lack
-    #: ``google/api/field_behavior.proto`` and the honest fix is to make that
-    #: rule warn only when the schema uses the extension — a redesign, 0.17.0's.
-    #: Moving one of these into the gate is a deliberate breaking change.
+    #: gated, for blast radius. Empty since 0.17.0: U8 moved
+    #: ``all_files_excluded`` into the gate, and U6 moved the last two
+    #: (V35, V36) once ``options/field-behavior-consistent`` stopped
+    #: recording ``extension_unresolved`` on schemas that never use the
+    #: extension. Kept so a new category of this kind is a decision.
+    #: Adding one here, or moving one into the gate, is a breaking change.
     DEFERRED_INCOMPLETE: tuple[str, ...] = (
-        "extension_unresolved",
-        "custom_annotation_extension_unresolved",
+        # A category goes here only with the reason it stays ungated, as
+        # the two that left did until 0.17.0.
     )
 
     #: Categories that are genuinely advisory: they describe an
@@ -199,17 +199,19 @@ class TestIncompleteAnalysisCategoryClassification:
         assert not (gated & advisory), gated & advisory
         assert not (deferred & advisory), deferred & advisory
 
-    def test_gated_set_is_exactly_the_declared_three(self) -> None:
+    def test_gated_set_is_exactly_the_declared_five(self) -> None:
         """Pins the gate's current membership so widening it is a
         deliberate, reviewed act rather than a drive-by edit.
 
         0.15.1 shipped the first two; U8 added ``all_files_excluded`` after
-        reproducing ``lint --exclude '*'`` exiting 0 having linted nothing.
+        reproducing ``lint --exclude '*'`` exiting 0 having linted nothing;
+        U6 (0.17.0) added the two extension skips (V35, V36).
         """
         from protokit.schema.lint.cli import _INCOMPLETE_ANALYSIS_CATEGORIES
 
         assert set(_INCOMPLETE_ANALYSIS_CATEGORIES) == {
             "rule_exception", "unloaded_rule", "all_files_excluded",
+            "extension_unresolved", "custom_annotation_extension_unresolved",
         }
 
 

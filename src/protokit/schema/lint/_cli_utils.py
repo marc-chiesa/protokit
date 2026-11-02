@@ -356,9 +356,9 @@ def _load_descriptor_sets_to_result(
         ) as exc:
             error_exit_with_code(
                 "bad-input",
-                f"{input_path}: {_safe_for_stderr(_scrub_exc_message(exc))}",
+                f"{_safe_for_stderr(input_path)}: {_safe_for_stderr(_scrub_exc_message(exc))}",
             )
-        loaded.append((input_path, fds))
+        loaded.append((input_path, _holding_a_file(input_path, fds)))
     for input_path, fd in _in_dependency_order(_map_entries_checked_across(loaded)):
         if fd.name in seen_names:
             duplicates.append(
@@ -433,7 +433,7 @@ def _load_descriptor_sets_to_result(
                 error_exit_with_code(
                     "missing-imports",
                     (
-                        f"{input_path}: "
+                        f"{_safe_for_stderr(input_path)}: "
                         f"{_safe_for_stderr(_scrub_exc_message(exc))}. "
                         "Rebuild the descriptor set with "
                         "'protoc --include_imports' or include "
@@ -450,7 +450,7 @@ def _load_descriptor_sets_to_result(
             # this path.
             error_exit_with_code(
                 "pool-conflict",
-                f"{input_path}: {_safe_for_stderr(_scrub_exc_message(exc))}",
+                f"{_safe_for_stderr(input_path)}: {_safe_for_stderr(_scrub_exc_message(exc))}",
             )
         root_files.append(fd.name)
         pool_names.append(fd.name)
@@ -685,7 +685,7 @@ def _in_dependency_order(
                     cycle = " -> ".join([*on_stack[on_stack.index(dep):], dep])
                     error_exit_with_code(
                         "pool-conflict",
-                        f"{first[current][0]}: import cycle: {_safe_for_stderr(cycle)}",
+                        _safe_for_stderr(f"{first[current][0]}: import cycle: {cycle}"),
                     )
                 placed[dep] = False
                 stack.append((dep, iter(first[dep][1].dependency)))
@@ -747,3 +747,24 @@ def _map_entries_checked_across(
 
 # Imported here, not at the top: published docs cite line numbers in this file.
 from protokit._pools import _refuse_map_typed_extensions_in  # noqa: E402
+
+
+def _holding_a_file(
+    input_path: Path, fds: descriptor_pb2.FileDescriptorSet,
+) -> descriptor_pb2.FileDescriptorSet:
+    """``fds``, refused with ``bad-input`` when it holds no file (C13-C1).
+
+    An empty file parses as a set with no file in it, and so do bytes holding
+    only fields a ``FileDescriptorSet`` does not declare (``b"\\x10\\x01"``).
+    Loaded as such, the input contributed nothing and lint exited 0 having
+    linted none of it. Each input must hold a file, as each ``.proto`` named
+    with ``--proto`` must come back from the compile (R8). Appended here, below
+    every line the published docs cite.
+    """
+    if not fds.file:
+        error_exit_with_code(
+            "bad-input",
+            f"{_safe_for_stderr(input_path)}: the descriptor set holds no file, "
+            "so there is nothing in it to lint",
+        )
+    return fds

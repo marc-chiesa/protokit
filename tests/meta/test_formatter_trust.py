@@ -618,13 +618,13 @@ _MACHINE_VERDICTS: dict[tuple[FormatterKind, str], Callable[[str], bool] | None]
     (FormatterKind.COMPAT_BISECT, "json"): _json_key("complete"),
     (FormatterKind.COMPAT_BISECT, "junit"): _junit_passes,
     (FormatterKind.COMPAT_BISECT, "sarif"): _sarif_succeeded,
-    # Deliberately verdict-free. ``protokit._trust`` still leaves some
-    # "rule did not run" categories ungated on purpose (it records which),
-    # so an affirmative ``"complete": true`` would over-claim on exactly the
-    # runs it is ungated for. The payload carries every runtime warning with
-    # its category, and no success boolean that could be wrong — which
-    # ``test_a_verdict_free_format_states_no_verdict`` checks rather than
-    # takes on trust.
+    # Deliberately verdict-free: the exit code and SARIF's
+    # ``executionSuccessful`` carry the verdict, and a ``"complete"`` key
+    # here would be a wire-format change of its own. The payload carries
+    # every runtime warning with its category, so a consumer can apply
+    # ``protokit._trust``'s set itself, and no success boolean that could be
+    # wrong — which ``test_a_verdict_free_format_states_no_verdict`` checks
+    # rather than takes on trust.
     (FormatterKind.LINT_REPORT, "json"): None,
     (FormatterKind.LINT_REPORT, "junit"): _junit_passes,
     (FormatterKind.LINT_REPORT, "sarif"): _sarif_succeeded,

@@ -640,6 +640,13 @@ input boundary, so user rule packs declaring an alias name (e.g.,
 `profiles=("basic",)`) will never match — the alias resolves to
 its target before rule-pack profile-name lookup.
 
+Since 0.17.0 every profile name you write, with `--profile` or in
+`[tool.protokit.lint] profile`, must be one protokit knows: a name a
+built-in pack declares (even under `--no-builtin-rules`), a name a
+`--rule-pack` you load declares, or `essentials`. Any other name
+exits 2 with `error[lint-unknown-profile]:`, even beside names that
+are known; 0.16.0 dropped it without a word.
+
 | Profile | Rules | Purpose |
 |---------|-------|---------|
 | `essentials` | 0 (forward-placeholder) | Light-touch tier reserved for a future curation pass; no rules ship in this profile as of 0.6.0. |
@@ -1098,9 +1105,10 @@ Fields:
   descriptor-pool form (bare; e.g., `example.audit_level`). NOT
   the parenthesized proto-source syntax (`(example.audit_level)`);
   `pool.FindExtensionByName` accepts only the bare form, and
-  passing the parenthesized form silently emits one
+  passing the parenthesized form skips the rule: it emits one
   `LintRuntimeWarning(category="custom_annotation_extension_unresolved")`
-  per file instead of firing the rule. Duplicate `rule_suffix`
+  per file instead of firing, and since 0.17.0 the run exits 2
+  (`error[lint-analysis-incomplete]:`). Duplicate `rule_suffix`
   across entries is rejected at config-load with exit code 2
   (`error[lint-pyproject-config-invalid]:`).
 - `element_kinds` (required) — non-empty subset of `ElementKind`
@@ -1128,10 +1136,17 @@ Behavior:
   `allowed_values`). `params` carries `"option"` + `"rule_id"`
   on every finding, plus `"actual_value"` on the value-mismatch
   arm (string-coerced enum identifier or raw scalar).
-- When `pool.FindExtensionByName` raises `KeyError` (the extension
-  is not registered in any input proto), the rule emits one
+- When `pool.FindExtensionByName` raises `KeyError` (no compiled
+  file, input or import, defines the extension), the rule emits one
   structured `LintRuntimeWarning(category="custom_annotation_extension_unresolved")`
-  per `(rule_id, file)` pair and skips firing.
+  per `(rule_id, file)` pair and skips firing. Since 0.17.0 that
+  makes the run incomplete: it exits 2 with
+  `error[lint-analysis-incomplete]:`, SARIF reports
+  `executionSuccessful: false`, and JUnit adds an
+  `analysis-incomplete` error case, whatever `--min-severity` hides,
+  because the rule was selected and did not run. To lint with an
+  option defined in a file the inputs do not import, name that file
+  as an input too and `--exclude` it from the report.
 
 A CI-runnable worked example lives at
 `tests/schema/lint/cli/test_d6d_custom_annotation_example.py` (with
@@ -1421,13 +1436,13 @@ accumulation.
 | JSON wire | `lint_json["schema_version"]: "0.7"` (top-level wire-format version; absence → implicit "0.1"; bumped from `"0.6"` in 0.16.0 with the SARIF meaning change below, which shares the constant) | IN |
 | SARIF wire | `runs[].properties.runtime_warnings` shape (level, message, properties.category, properties.subcategory; 0.7.0 adds `properties.rule_id` for `contradictory_disable_config` + `unknown_rule_id` categories only — pre-existing rule-scoped categories (`rule_exception`, `unloaded_rule`, `severities_unloaded_rule`, `custom_annotation_extension_unresolved`, `extension_unresolved`) do NOT carry `rule_id` in the SARIF propertyBag despite being rule-scoped; SARIF consumers needing complete rule_id attribution should use `--format=json` where `rule_id` is populated uniformly) | IN |
 | SARIF wire | `runs[].invocations[].toolExecutionNotifications` (compile-stage diagnostics) | IN |
-| SARIF wire | `runs[].properties.lint_schema_version: "0.7"` (parity with `lint_json["schema_version"]`). Since 0.16.0 `invocations[0].executionSuccessful` is false when the run recorded a reason the analysis did not complete: a compile error, a rule that raised, a profile-named rule that never loaded, or `--exclude` dropping every input (the set `protokit._trust` owns). `true` is not a check that every rule ran: the `extension_unresolved` and `custom_annotation_extension_unresolved` warnings leave it `true` | IN |
+| SARIF wire | `runs[].properties.lint_schema_version: "0.7"` (parity with `lint_json["schema_version"]`). Since 0.16.0 `invocations[0].executionSuccessful` is false when the run recorded a reason the analysis did not complete: a compile error, a rule that raised, a profile-named rule that never loaded, `--exclude` dropping every input, or, since 0.17.0, a selected rule that skipped because its extension is not in the compile pool (`extension_unresolved`, `custom_annotation_extension_unresolved`). `protokit._trust` owns that set. `true` is not a check that every input was linted: `lint --proto` can lint another file in place of one it was given (the 0.16.0 entry in `CHANGELOG.md` lists it under Known issues) | IN |
 | SARIF wire | `tool.driver.rules[].defaultConfiguration.level` (added in 0.7.0; pre-flight rule severity for IDE consumers) | IN |
 | JUnit wire | `<system-out>` dual line format (compile diagnostics, then runtime warnings) | IN |
 | Profile names | `essentials` / `recommended` / `default` (protokit-native names; `default` extends `recommended` with the deprecated-replacement family (5 error-severity option-aware rules as of 0.7.0 — promoted from `warning`) + `options/field-behavior-consistent`) | IN |
 | Profile aliases | `minimal` → `essentials`, `basic` → `recommended` (resolved at `_coerce_profile` input boundary) | IN |
 | CLI flags | `--config`, `--no-config`, `--exclude`, `--no-exclude`, `--profile`, `--min-severity`, `--max-warnings`, `--format`, `--rule-pack`, `--no-builtin-rules`, `--disable-rule` (0.7.0+), `--enable-rule` (0.7.0+), `--version` | IN |
-| Exit codes | 0 (a clean run that recorded no reason it was incomplete), 1 (findings exceeded threshold), 2 (a configuration, setup or input error, or an incomplete analysis, reported as `error[lint-analysis-incomplete]:`). An incomplete analysis has exited 2 since 0.15.1 (a rule raised, or a profile-named rule never loaded) and, since 0.16.0, includes a run whose `--exclude` patterns dropped every input. The runtime-warning categories that count as incomplete are owned by `protokit._trust` | IN |
+| Exit codes | 0 (a clean run that recorded no reason it was incomplete), 1 (findings exceeded threshold), 2 (a configuration, setup or input error, or an incomplete analysis, reported as `error[lint-analysis-incomplete]:`). An incomplete analysis has exited 2 since 0.15.1 (a rule raised, or a profile-named rule never loaded), since 0.16.0 includes a run whose `--exclude` patterns dropped every input, and since 0.17.0 a selected rule that skipped because the extension it reads is not in the compile pool. Since 0.17.0 a descriptor set holding no file (`bad-input`) and a profile name you wrote that protokit does not know (`unknown-profile`) also exit 2. The runtime-warning categories that count as incomplete are owned by `protokit._trust` | IN |
 | Error codes (stderr `error[lint-<code>]:` prefix) | `no-rules`, `unknown-profile`, `format-unavailable`, `compile-failed`, `formatter-exception`, `bad-input`, `pool-conflict`, `missing-imports`, `rule-collision`, `rule-pack-load`, `pyproject-config-load`, `pyproject-config-invalid`, `exclude-pattern-invalid`, `no-rules-after-disable` (0.7.0+), `cli-option-invalid` (0.7.0+), `analysis-incomplete` (0.15.1+) (full set in `_LINT_ERROR_CODES`) | IN |
 | Stderr formatter envelopes | `protokit lint: warning [<category>]: <message>` (human format) | IN |
 | Internal module | `protokit.schema.lint._config` (loader + `ResolvedLintConfig`) | INTERNAL |

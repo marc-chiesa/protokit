@@ -60,11 +60,11 @@ numbers with
 — the bootstrap-pool ``Extensions[]`` accessor raises ``KeyError``
 on dynamic-pool extension descriptors, so the re-read is
 mandatory.
-When the user's compile set does NOT include
-``google/api/field_behavior.proto``, ``pool.FindExtensionByName``
-raises ``KeyError``; the rule emits a deduplicated
-``LintRuntimeWarning(category="extension_unresolved")`` and skips
-firing for that file.
+When the compile pool has no ``google.api.field_behavior``,
+``pool.FindExtensionByName`` raises ``KeyError`` and the rule checks
+nothing. For a field whose options hold bytes at 1052 that no extension
+in the pool takes, it records a deduplicated ``extension_unresolved``
+runtime warning, which makes the run incomplete (exit 2) since 0.17.0.
 
 **Registration (0.5.0 delivery boundary):** the rule pack is
 registered in ``BUILTIN_PACKS`` alongside ``deprecated_replacement``.
@@ -110,7 +110,7 @@ from collections import Counter
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from protokit._extensions import options_of, rebind_options
+from protokit._extensions import _holds_field, options_of, rebind_options
 from protokit.schema.lint._cli_utils import _safe_for_stderr
 from protokit.schema.lint._engine_run_state import engine_for_ctx, per_run_state
 from protokit.schema.lint._extension_access import (
@@ -273,9 +273,9 @@ def check_field_behavior_consistent(ctx: FieldLintContext) -> None:
 
     Walks the field's ``(google.api.field_behavior)`` repeated
     extension. If the extension is not registered in the compile
-    pool (the user didn't include ``google/api/field_behavior.proto``),
-    emits ``LintRuntimeWarning(category="extension_unresolved")`` and
-    skips. Otherwise, reads all annotated values, normalizes enum
+    pool, skips the field, recording ``extension_unresolved`` only
+    when its options hold bytes at 1052 that no pool extension takes.
+    Otherwise, reads all annotated values, normalizes enum
     numbers to identifier-string names via the U1
     ``resolve_enum_value_for_comparison`` helper, then runs three
     checks emitted in alphabetic-by-violation_kind order:
@@ -296,7 +296,7 @@ def check_field_behavior_consistent(ctx: FieldLintContext) -> None:
     try:
         ext_desc = pool.FindExtensionByName(_FIELD_BEHAVIOR_EXTENSION)
     except KeyError:
-        _emit_unresolved_extension(ctx)
+        _record_skip_if_annotated(ctx)
         return
 
     parsed = rebind_options(options_of(ctx.field), ext_desc)
@@ -355,3 +355,35 @@ def check_field_behavior_consistent(ctx: FieldLintContext) -> None:
 
 #: Pack tuple — exposes the single rule for ``LintEngine.load_rule_pack``.
 RULES: tuple[Callable[..., None], ...] = (check_field_behavior_consistent,)
+
+
+# Appended below the rule, not beside it: published docs cite this file's
+# lines, so new code goes after the last of them.
+
+#: ``google.api.field_behavior``'s field number in ``google.protobuf.FieldOptions``.
+_FIELD_BEHAVIOR_NUMBER: int = 1052
+
+
+def _record_skip_if_annotated(ctx: FieldLintContext) -> None:
+    """Record ``extension_unresolved`` only for a field the rule could have checked (V35).
+
+    The compile pool has no ``google.api.field_behavior``, so the rule checks
+    nothing on this field. That is a skip only when the field's options hold
+    bytes at 1052 that no extension in the pool takes. Without them the field
+    carries no annotation to check, and bytes another extension takes are that
+    option's, which this rule never reads. Until 0.17.0 the rule recorded the
+    skip for every file in such a pool, which kept the category out of the
+    analysis-incomplete gate: nearly every run would have exited 2.
+    """
+    if _holds_field(options_of(ctx.field), _FIELD_BEHAVIOR_NUMBER) and not _number_taken(ctx):
+        _emit_unresolved_extension(ctx)
+
+
+def _number_taken(ctx: FieldLintContext) -> bool:
+    """Whether an extension in the compile pool takes field 1052 of ``FieldOptions``."""
+    try:
+        field_options = ctx.pool.FindMessageTypeByName("google.protobuf.FieldOptions")
+        ctx.pool.FindExtensionByNumber(field_options, _FIELD_BEHAVIOR_NUMBER)
+    except KeyError:  # no descriptor.proto in the pool, or nothing at 1052
+        return False
+    return True

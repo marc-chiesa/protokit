@@ -73,7 +73,7 @@ from protokit.formatters import (
 from protokit.formatters._builtin_lint import (
     lint_human,  # noqa: F401 -- import side-effect: registers lint formatters in the registry
 )
-from protokit.schema.compile import compile_protos_to_result
+from protokit.schema.compile import CompileResult, compile_protos_to_result
 from protokit.schema.lint._cli_utils import (
     _active_rule_ids_per_pack,
     _declared_profiles_per_pack,
@@ -161,16 +161,16 @@ _BUF_PARITY_PIN: str = "v1.70.0"
 #: drifts the moment the set moves — which is how the paragraph this one
 #: replaces came to describe a gate that had already changed.
 #:
-#: The gate is deliberately narrower than "every category that means a
-#: rule did not run", and that reasoning belongs beside the exit path it
-#: would widen. ``extension_unresolved`` sets the limit: a built-in
-#: option-aware rule skips when the compile inputs never defined the
-#: extension it reads, so it fires on essentially every run whose inputs
-#: lack ``google/api/field_behavior.proto``, and gating that class would
-#: exit 2 almost everywhere. The honest fix is to make that rule warn
-#: only when the schema actually *uses* the extension — a rule redesign,
-#: not a wider set here. ``protokit._trust`` records which categories
-#: that reasoning covers today.
+#: Since 0.17.0 the gate covers every category that means a selected
+#: rule did not run. ``extension_unresolved`` could join only once
+#: ``options/field-behavior-consistent`` stopped recording it on every
+#: run whose inputs lack ``google/api/field_behavior.proto``: it now
+#: needs a field whose options hold that extension's bytes, so gating it
+#: does not exit 2 on a schema that never uses it. The gate keys on the
+#: rules the profile selects, not on ``--min-severity``, which filters
+#: findings and deselects nothing, so a selected rule that skipped exits
+#: 2 even when its findings would be hidden. ``protokit._trust`` owns
+#: the set.
 _INCOMPLETE_ANALYSIS_CATEGORIES: frozenset[str] = (
     _trust.INCOMPLETE_ANALYSIS_CATEGORIES
 )
@@ -1003,8 +1003,8 @@ def _main_impl(
                 "mode (only applies with --proto)",
                 err=True,
             )
-        result = _load_descriptor_sets_to_result(inputs)
-
+        result = _load_sets_holding_back_protobuf_warnings(inputs)
+    result = _each_root_once(result)  # E04-C4; after the R8 count above
     # Build the engine and load BUILTIN_PACKS first, then any user
     # packs supplied via --rule-pack. The order matters because
     # user packs collide on rule_id with built-in packs surface as
@@ -1305,7 +1305,7 @@ def _main_impl(
             "unknown-profile",
             f"profiles {profile_list} are not declared by any loaded pack",
         )
-
+    _refuse_unknown_profiles(resolved, profiles_per_name, loaded_packs_tuple)
     # Multi-pack composition stderr provenance line. Gated on
     # len(loaded_packs) >= 2 — single-pack default emits no line
     # (it's not composing anything).
@@ -1607,3 +1607,96 @@ def _emit_statistics_footer(report: LintReport) -> None:
         click.echo(f"  filtered: {report.filtered_count}")
     if report.runtime_warnings:
         click.echo(f"  runtime-warnings: {len(report.runtime_warnings)}")
+
+
+# Appended below everything else: published docs cite this module's line
+# numbers, so new code, imports included, goes after the last of them.
+
+import warnings  # noqa: E402
+
+
+def _each_root_once(result: CompileResult) -> CompileResult:
+    """``result`` listing each root file once, in the order first named (E04-C4).
+
+    ``lint --proto a.proto a.proto`` compiles ``a.proto`` once, but the compile
+    helpers list a root once for each time it was named, so the engine walked
+    it twice and printed every finding twice. Called after the R8 count above,
+    which compares the names given with the roots that came back and needs the
+    repeats to count right. A descriptor set's loader already drops a repeated
+    file, so there this changes nothing.
+    """
+    roots = tuple(dict.fromkeys(result.root_files))
+    if roots == result.root_files:
+        return result
+    return dataclasses.replace(result, root_files=roots)
+
+
+#: Profile names protokit documents that no pack declares. The README lists
+#: ``essentials`` as a profile with no rules yet; writing it beside another
+#: profile selects nothing, which is not a misspelling.
+_PROFILES_WITHOUT_RULES: frozenset[str] = frozenset({"essentials"})
+
+
+def _refuse_unknown_profiles(
+    resolved: ResolvedLintConfig,
+    profiles_per_name: list[LintProfile],
+    loaded_packs: tuple[ModuleType, ...],
+) -> None:
+    """Exit 2 naming every selected profile name protokit does not know (C18-C1, C18-C2).
+
+    The guard above refuses a selection only when it selects no rule at all.
+    So a misspelled name beside a valid one was dropped without a word, and a
+    custom annotation rule, whose rules join every selection, let even a name
+    that was wrong on its own through: the run linted with the custom rules
+    alone. A name is known when a pack protokit ships declares it, whether or
+    not ``--no-builtin-rules`` loaded that pack, when a loaded pack declares it
+    (``profiles_per_name`` holds each name's rules in the loaded packs), or when
+    it is in :data:`_PROFILES_WITHOUT_RULES`. The custom rules declare only
+    shipped names. The default profile lint selects when none is written is
+    therefore always known.
+
+    Every interpolated slot is sanitized: the per-pack lines print names a pack
+    wrote, below which a stable ``error[lint-...]:`` line follows.
+    """
+    shipped = _PROFILES_WITHOUT_RULES.union(
+        *_declared_profiles_per_pack(tuple(BUILTIN_PACKS)).values(),
+    )
+    unknown = [
+        name
+        for name, per_name in zip(resolved.profile, profiles_per_name, strict=True)
+        if name not in shipped and not per_name.rule_ids
+    ]
+    if not unknown:
+        return
+    for pack_name, profiles in _declared_profiles_per_pack(loaded_packs).items():
+        profiles_str = ", ".join(sorted(profiles)) if profiles else "(none)"
+        click.echo(
+            f"info[lint-pack-profiles]: pack={_safe_for_stderr(pack_name)} "
+            f"profiles=[{_safe_for_stderr(profiles_str)}]",
+            err=True,
+        )
+    names = [repr(_safe_for_stderr(name)) for name in dict.fromkeys(unknown)]
+    if len(names) == 1:
+        error_exit_with_code(
+            "unknown-profile", f"profile {names[0]} is not declared by any loaded pack",
+        )
+    error_exit_with_code(
+        "unknown-profile",
+        f"profiles {', '.join(names)} are not declared by any loaded pack",
+    )
+
+
+def _load_sets_holding_back_protobuf_warnings(inputs: tuple[Path, ...]) -> CompileResult:
+    """``_load_descriptor_sets_to_result``, without protobuf's own ``RuntimeWarning``.
+
+    Under pure-Python, ``DescriptorPool.Add`` warns before it refuses a file
+    whose symbol another file already defines, and Python prints that warning
+    to stderr with the file's name as the set wrote it. A name holding a
+    newline then started a line of its own, which could read as a stable
+    ``error[lint-...]:`` line. The ``error[lint-pool-conflict]`` line the loader
+    prints next says the same thing, sanitized, so the warning is held back
+    rather than shown twice.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=RuntimeWarning, module=r"google\.protobuf")
+        return _load_descriptor_sets_to_result(inputs)

@@ -881,15 +881,14 @@ class TestStatisticsFooter:
         """All-zero severity counts → no severity rows, but the footer
         marker should still indicate statistics ran.
 
-        Note (D6d U5): the D6d delivery promoted
-        ``options/field-behavior-consistent`` into ``BUILTIN_PACKS``
-        under the ``default`` profile. The rule emits a deduplicated
-        ``extension_unresolved`` runtime warning per file when the
-        compile pool lacks ``google/api/field_behavior.proto`` — so
-        the footer's ``runtime-warnings: N`` row now appears on this
-        fixture. That row is structural (not a severity count) and
-        the assertion below explicitly excludes it from the
-        severity-row check.
+        Note (V35, 0.17.0): ``options/field-behavior-consistent`` is in
+        the ``default`` profile. From D6d U5 until 0.17.0 it recorded an
+        ``extension_unresolved`` runtime warning for every file whose
+        compile pool lacked ``google/api/field_behavior.proto``, so this
+        fixture printed a ``runtime-warnings: 1`` row. It now records one
+        only for a field whose options hold the extension's bytes, so a
+        clean schema prints no row. The row itself stays covered by
+        ``TestStatisticsRows``.
         """
         result = CliRunner().invoke(
             lint_main,
@@ -916,17 +915,14 @@ class TestStatisticsFooter:
             f"unexpected severity rows in clean-input statistics: "
             f"{severity_rows!r}"
         )
-        # Positive assertion: the D6d-introduced runtime-warnings row
-        # IS present (catches a silent regression where the row stops
-        # emitting — see ce:review T-03 / TG-1).
+        # No runtime-warnings row either: a schema that never uses
+        # ``google.api.field_behavior`` gives the rule nothing to skip.
         runtime_rows = [
             row for row in rows
             if row.startswith("  runtime-warnings:")
         ]
-        assert len(runtime_rows) == 1, (
-            f"expected exactly one runtime-warnings row from the "
-            f"D6d field-behavior rule's extension_unresolved warning; "
-            f"got {runtime_rows!r}"
+        assert runtime_rows == [], (
+            f"a clean schema recorded runtime warnings; got {runtime_rows!r}"
         )
 
     def test_statistics_footer_emits_to_stdout_not_stderr(

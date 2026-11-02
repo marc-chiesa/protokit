@@ -425,30 +425,25 @@ class TestExtensionUnresolvedWarning:
     ``runtime_warnings`` array of ``--format=json`` output with the
     correct ``category``, ``rule_id``, and a non-empty ``message`` —
     the structured signal agents rely on to detect rule
-    misconfiguration without parsing prose.
+    misconfiguration without parsing prose — and, since 0.17.0 (V36),
+    that the run exits 2: a rule the user configured did not run.
     """
 
-    def test_parenthesized_option_currently_skips_the_rule_without_exit_2_v36(
+    def test_parenthesized_option_skips_the_rule_and_exits_2_v36(
         self, tmp_path: Path,
     ) -> None:
-        """An invalid option form silently no-ops + emits one warning.
+        """An invalid option form skips the rule, records one warning, exits 2.
 
         Confirms the warning is surfaced through the JSON wire format
         (per the closed-Literal contract pinned at
-        ``_LINT_JSON_SCHEMA_VERSION``).
-
-        **Documents current behaviour, not the contract (V36).** The
-        rule is configured at ``severity = "error"`` and the fixture
-        schema violates it, yet the run exits 0 or 1 on unrelated
-        findings because ``custom_annotation_extension_unresolved`` is
-        not a gated category. The warning assertions below are the
-        contract; the closing ``exit_code in (0, 1)`` and the same
-        range check inside ``_run_lint`` record the open defect. The
-        correct exit code is 2, pinned strict-xfail by
-        ``test_v36_unresolved_error_severity_custom_rule_exits_2`` in
-        ``tests/schema/lint/test_audit_v_lint_pins.py``. The change
-        that flips that pin must update this test in the same commit:
-        ``_run_lint`` rejects exit 2, so it goes red with the fix.
+        ``_LINT_JSON_SCHEMA_VERSION``), and that the report is still
+        written before the run exits 2 with
+        ``error[lint-analysis-incomplete]:``. In 0.16.0 the run exited
+        0 or 1 on unrelated findings, because
+        ``custom_annotation_extension_unresolved`` was not a gated
+        category (V36). ``test_v36_unresolved_error_severity_custom_rule_exits_2``
+        in ``tests/schema/lint/test_audit_v_lint_pins.py`` holds the
+        same exit code on a minimal schema.
         """
         pyproject = tmp_path / "pyproject.toml"
         pyproject.write_text(
@@ -470,10 +465,11 @@ class TestExtensionUnresolvedWarning:
             encoding="utf-8",
         )
 
-        exit_code, payload, _, _ = _run_lint(pyproject)
+        exit_code, stdout, stderr = _run_lint_raw(pyproject)
+        payload = json.loads(stdout)
 
-        # Zero findings — the rule silently skipped firing per file
-        # because the extension could not be resolved.
+        # Zero findings — the rule skipped firing per file because the
+        # extension could not be resolved.
         custom = _findings_for_rule(payload, _RULE_ID)
         assert len(custom) == 0
 
@@ -490,11 +486,11 @@ class TestExtensionUnresolvedWarning:
         assert warnings[0]["rule_id"] == _RULE_ID
         assert warnings[0]["message"], "warning message must be non-empty"
 
-        # Exit code is whatever other builtin-rule findings produce.
-        # Allowed range checked inside _run_lint; assert specifically
-        # that the gate did not trip on a phantom finding from the
-        # unresolved rule. Current behaviour, V36: see the docstring.
-        assert exit_code in (0, 1)
+        # The configured rule did not run, so the run cannot vouch for the
+        # schema: exit 2, whatever the other rules found (V36).
+        assert exit_code == 2, stderr
+        assert "error[lint-analysis-incomplete]:" in stderr
+        assert "custom_annotation_extension_unresolved" in stderr
 
 
 # ---------------------------------------------------------------------------
