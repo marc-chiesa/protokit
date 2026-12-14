@@ -16,39 +16,42 @@ for the defect. A passing control sits beside every pin and shares its
 construction: a red control says the harness broke, a red pin says the defect
 moved.
 
-V35 and V36 are the class V33 belonged to before 0.15.1 closed it: a
+V35 and V36 were the class V33 belonged to before 0.15.1 closed it: a
 ``LintRuntimeWarning`` category that means *a selected rule did not run*, on a
-run that still exits by its findings alone. ``protokit lint`` exits 2 with
-``error[lint-analysis-incomplete]:`` for the three such categories that
-``protokit._trust.INCOMPLETE_ANALYSIS_CATEGORIES`` lists (``rule_exception``,
-``unloaded_rule``, ``all_files_excluded``). Two more are left out of that set,
-and those two are the V35 and V36 pins.
+run that still exited by its findings alone. 0.17.0 closed both. The two
+categories joined ``protokit._trust.INCOMPLETE_ANALYSIS_CATEGORIES``, so
+``protokit lint`` exits 2 with ``error[lint-analysis-incomplete]:`` for them as
+it does for ``rule_exception``, ``unloaded_rule`` and ``all_files_excluded``.
+Their pins are un-marked and stay as regression tests, beside the tests that
+hold each half of the fix.
 
 Pinned here:
 
-* **V35** — ``extension_unresolved``. ``options/field-behavior-consistent``
-  is in the ``default`` profile, which is also the profile a bare
-  ``protokit lint`` runs. It looks ``google.api.field_behavior`` up in the
-  compile pool, and when the inputs never defined that extension it records
-  the warning and returns without checking anything. A plain schema therefore
-  prints "rule ... skipped" and exits 0. The pin asserts that a run which
-  records the skip exits 2. It is written as that implication, not as a bare
-  ``exit_code == 2``, because ``protokit._trust`` names two ways to close the
-  finding and the pin has to flip on either one: put the category in the gate,
-  or (the one it calls the honest fix) stop recording a skip for a schema that
-  cannot carry the extension, which leaves nothing to gate and an exit 0 that
-  means what it says.
-* **V36** — ``custom_annotation_extension_unresolved``. A
+* **V35** — ``extension_unresolved``, closed in 0.17.0.
+  ``options/field-behavior-consistent`` is in the ``default`` profile, which is
+  also the profile a bare ``protokit lint`` runs. It looks
+  ``google.api.field_behavior`` up in the compile pool. In 0.16.0, when the
+  inputs never defined that extension, it recorded the warning and returned
+  without checking anything, so a plain schema printed "rule ... skipped" and
+  exited 0. Now it records the skip only for a field whose options hold bytes
+  at the extension's number (1052) that no extension in the pool takes, and
+  the skip gates. The pin is the implication "a run that records the skip
+  exits 2", which holds both ways; the tests below it hold each half: a plain
+  schema records nothing and exits 0, and a descriptor set that carries the
+  annotation without its extension exits 2.
+* **V36** — ``custom_annotation_extension_unresolved``, closed in 0.17.0. A
   ``[[tool.protokit.lint.custom_annotation_rules]]`` entry whose ``option``
   names no extension in the compile pool (written in the parenthesised
   ``.proto`` form, misspelled, or defined in a file that was never compiled)
   is skipped the same way. The user configured that rule at
   ``severity = "error"``, and a method without the annotation is exactly what
-  it reports, so a schema that violates it exits 0. The pin asserts exit 2 for
-  both spellings. The worked example's own test,
-  ``test_parenthesized_option_currently_skips_the_rule_without_exit_2_v36`` in
-  ``tests/schema/lint/cli/test_d6d_custom_annotation_example.py``, documents
-  today's exit code and is the test the fix must update.
+  it reports, so in 0.16.0 a schema that violated it exited 0. The pin asserts
+  exit 2 for both spellings, and the ``--min-severity`` pair below asserts that
+  the gate follows the rules the profile selects, not what that floor shows.
+  The worked example's own test,
+  ``test_parenthesized_option_skips_the_rule_and_exits_2_v36`` in
+  ``tests/schema/lint/cli/test_d6d_custom_annotation_example.py``, holds the
+  same exit code for the README's example.
 * **C13-C2** — a presence-only custom annotation rule on a ``repeated``
   option. ``HasExtension`` refuses a repeated extension, so every element is
   a ``rule_exception`` and the run exits 2 without the finding the rule
@@ -64,11 +67,9 @@ Pinned here:
   ``protokit.options._extension_named`` guards ``get_option_value`` against
   this, and the lint closure has no such guard. Owner U24 (0.17.0).
 
-``tests/meta/test_doc_claims.py`` measures the same two gaps from the other
-side, as a guard on what the README and CHANGELOG may say while they are open
-(``test_sarif_execution_successful_follows_the_gated_categories``). It goes red
-when either category joins the gate; these pins are the half that names the
-finding that closed.
+``tests/meta/test_doc_claims.py`` measures the same two categories from the
+other side (``test_sarif_execution_successful_follows_the_gated_categories``):
+SARIF ``executionSuccessful`` is ``false`` for each gated one.
 
 The V36 and later runs pass ``--no-builtin-rules`` so the custom rule is the only rule
 selected and the exit code has one cause. Under ``recommended`` the import that
@@ -88,6 +89,7 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner, Result
+from google.protobuf import descriptor_pb2
 from google.protobuf.internal import api_implementation
 
 from protokit.schema.lint.cli import main as lint_main
@@ -209,17 +211,11 @@ def test_an_already_gated_skip_exits_2_through_this_harness_control(tmp_path: Pa
     assert _ANALYSIS_INCOMPLETE in result.stderr, _outcome(result)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "V35: owned by U24 (0.17.0). `extension_unresolved` is not in "
-        "protokit._trust.INCOMPLETE_ANALYSIS_CATEGORIES, so a run that records "
-        "options/field-behavior-consistent as skipped still exits 0"
-    ),
-)
 def test_v35_a_run_that_records_the_field_behavior_rule_skipped_exits_2(tmp_path: Path) -> None:
-    """A plain schema under the default profile: the rule never ran, exit 0."""
+    """A plain schema under the default profile: a recorded skip exits 2.
+
+    In 0.16.0 the rule recorded a skip here and the run exited 0.
+    """
     result = _lint_user_schema(tmp_path, define_extension=False)
     skipped = _skips(result, "extension_unresolved")
     # Exactly the two fixed outcomes: the skip is recorded and gated, or nothing
@@ -233,9 +229,121 @@ def test_v35_a_run_that_records_the_field_behavior_rule_skipped_exits_2(tmp_path
     )
 
 
+def test_v35_a_plain_schema_records_no_skip_and_exits_0(tmp_path: Path) -> None:
+    """A schema that cannot carry the annotation has nothing to check.
+
+    The pin above passes either way: a skip recorded and gated is exit 2, which
+    it accepts. So it would not notice the rule recording a skip on every schema
+    again, which with the category gated would exit 2 on almost every run. This
+    test does: the same plain schema records nothing and exits 0.
+    """
+    result = _lint_user_schema(tmp_path, define_extension=False)
+    assert _skips(result, "extension_unresolved") == [], _outcome(result)
+    assert result.exit_code == 0, _outcome(result)
+
+
+#: ``(google.api.field_behavior) = REQUIRED`` as a ``FieldOptions`` record: field
+#: 1052, varint, value 2; and the same list packed. Only a descriptor set can
+#: carry one without the file that declares the extension: ``protoc`` refuses an
+#: annotation it cannot resolve.
+_FIELD_BEHAVIOR_RECORDS = {"varint": bytes.fromhex("e04102"), "packed": bytes.fromhex("e2410102")}
+
+
+def _write_set_annotated_without_the_extension(root: Path, record: bytes) -> Path:
+    """The plain ``User`` schema as a descriptor set, ``name``'s options holding ``record``.
+
+    The set holds one file. It declares no extension and imports nothing, so it
+    loads cleanly and ``google.api.field_behavior`` does not resolve in lint's
+    pool.
+    """
+    file = descriptor_pb2.FileDescriptorProto(name=_USER_PATH, package="acme.v1", syntax="proto3")
+    field = file.message_type.add(name="User").field.add(
+        name="name",
+        number=1,
+        json_name="name",
+        type=descriptor_pb2.FieldDescriptorProto.TYPE_STRING,
+        label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+    )
+    field.options.MergeFromString(record)
+    path = root / "user.binpb"
+    path.write_bytes(descriptor_pb2.FileDescriptorSet(file=[file]).SerializeToString())
+    return path
+
+
+@pytest.mark.parametrize(
+    "record", list(_FIELD_BEHAVIOR_RECORDS.values()), ids=list(_FIELD_BEHAVIOR_RECORDS)
+)
+def test_v35_an_annotation_whose_extension_is_not_in_the_pool_exits_2(
+    tmp_path: Path, record: bytes
+) -> None:
+    """The field is annotated and the rule cannot read it: a skip that gates.
+
+    0.16.0 recorded this skip too and exited 0.
+    """
+    path = _write_set_annotated_without_the_extension(tmp_path, record)
+    result = _lint("--no-config", "--profile", "default", str(path))
+    skipped = _skips(result, "extension_unresolved")
+    rule_ids = [w["rule_id"] for w in skipped]
+    assert rule_ids == ["options/field-behavior-consistent"], _outcome(result)
+    assert _USER_PATH in skipped[0]["message"], _outcome(result)
+    assert result.exit_code == 2, _outcome(result)
+    assert _ANALYSIS_INCOMPLETE in result.stderr, _outcome(result)
+
+
+def test_v35_sarif_and_junit_report_the_skipped_rule_as_incomplete(tmp_path: Path) -> None:
+    """The verdict every renderer states follows the gate, not only the exit code."""
+    path = _write_set_annotated_without_the_extension(tmp_path, _FIELD_BEHAVIOR_RECORDS["varint"])
+    flags = ["--no-config", "--profile", "default", str(path), "--format"]
+    sarif = CliRunner().invoke(lint_main, [*flags, "sarif"], catch_exceptions=False)
+    invocation = json.loads(sarif.stdout)["runs"][0]["invocations"][0]
+    assert invocation["executionSuccessful"] is False, _outcome(sarif)
+    junit = CliRunner().invoke(lint_main, [*flags, "junit"], catch_exceptions=False)
+    assert 'classname="analysis-incomplete"' in junit.stdout, _outcome(junit)
+    assert 'name="rule-did-not-run-1"' in junit.stdout, _outcome(junit)
+    assert (sarif.exit_code, junit.exit_code) == (2, 2), (_outcome(sarif), _outcome(junit))
+
+
+#: A schema that declares its own ``FieldOptions`` extension at 1052. Its fields'
+#: options hold bytes at 1052, and they are ``sensitivity``'s, not
+#: ``google.api.field_behavior``'s.
+_OWN_1052 = """\
+syntax = "proto3";
+
+package acme.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.FieldOptions {
+  int32 sensitivity = 1052;
+}
+
+message User {
+  string name = 1 [(sensitivity) = 3];
+}
+"""
+
+
+def test_v35_bytes_another_extension_takes_at_1052_record_no_skip(tmp_path: Path) -> None:
+    """Field 1052 holds whatever extension the pool declares there.
+
+    ``google.api.field_behavior`` is not in the pool, but ``acme.v1.sensitivity``
+    takes its number, so the bytes are that option's and the rule has nothing it
+    could check. ``protoc`` compiles this, so ``--proto`` reaches it.
+
+    ``imports/unused`` is off because it reports an import used only through an
+    option (U20-2, pinned in ``test_audit_u20_buf_parity_pins.py``), which would
+    make this an exit 1 that says nothing about the skip.
+    """
+    _write_tree(tmp_path, {_USER_PATH: _OWN_1052})
+    flags = ("--no-config", "--profile", "default", "--disable-rule", "imports/unused")
+    result = _lint(*flags, "--proto", str(tmp_path / _USER_PATH), "-I", str(tmp_path))
+    assert _skips(result, "extension_unresolved") == [], _outcome(result)
+    assert result.exit_code == 0, _outcome(result)
+
+
 # ---------------------------------------------------------------------------
 # V36 — custom_annotation_extension_unresolved: a configured rule that never
-# ran, exit 0 on a schema that violates it
+# ran exits 2 (0.16.0: exit 0 on a schema that violates it)
 # ---------------------------------------------------------------------------
 
 _AUDIT_OPTION = "acme.v1.audit_level"
@@ -281,15 +389,21 @@ _UNRESOLVED_OPTIONS = (f"({_AUDIT_OPTION})", "acme.v1.no_such_option")
 _UNRESOLVED_IDS = ("parenthesised-option", "option-not-in-the-pool")
 
 
-def _lint_audited_service(root: Path, option: str) -> Result:
-    """Lint ``PingService`` with one error-severity custom annotation rule.
+def _lint_audited_service(
+    root: Path, option: str, *extra: str, severity: str = "error", builtin_rules: bool = False,
+    service: str | None = None,
+) -> Result:
+    """Lint ``PingService`` with one custom annotation rule, at ``severity``.
 
     ``option`` is the only variable between the V36 pins and their control.
     ``--no-builtin-rules`` leaves the custom rule as the only rule selected
-    (see the module docstring).
+    (see the module docstring) unless ``builtin_rules``. ``service`` replaces
+    the schema's source. ``extra`` flags follow the inputs.
     """
     proto_root = root / "proto"
-    _write_tree(proto_root, {"acme/v1/audit.proto": _AUDIT, "acme/v1/service.proto": _SERVICE})
+    _write_tree(proto_root, {
+        "acme/v1/audit.proto": _AUDIT, "acme/v1/service.proto": service or _SERVICE,
+    })
     config = root / "pyproject.toml"
     config.write_text(
         textwrap.dedent(
@@ -298,14 +412,14 @@ def _lint_audited_service(root: Path, option: str) -> Result:
             rule_suffix   = "audit-required"
             option        = "{option}"
             element_kinds = ["method"]
-            severity      = "error"
+            severity      = "{severity}"
             """
         ),
         encoding="utf-8",
     )
-    service = str(proto_root / "acme/v1/service.proto")
-    flags = ("--config", str(config), "--no-builtin-rules")
-    return _lint(*flags, "--proto", service, "-I", str(proto_root))
+    flags = ("--config", str(config), *(() if builtin_rules else ("--no-builtin-rules",)))
+    schema = str(proto_root / "acme/v1/service.proto")
+    return _lint(*flags, "--proto", schema, "-I", str(proto_root), *extra)
 
 
 def test_v36_resolved_custom_rule_reports_the_violation_and_exits_1_control(
@@ -328,8 +442,8 @@ def test_v36_unresolved_custom_rule_is_skipped_and_recorded_control(
 ) -> None:
     """The premise of the pin: the same schema, and the rule reports nothing.
 
-    Says nothing about the exit code, so it keeps passing once the category is
-    gated. If it fails, the pin below has lost the skip it is about and needs
+    Says nothing about the exit code, so it passes whether or not the category
+    is gated. If it fails, the pin below has lost the skip it is about and needs
     re-triage: accepting the parenthesised spelling, for one, would run the
     rule and leave that pin failing on an exit 1 it was never written for.
     """
@@ -342,18 +456,11 @@ def test_v36_unresolved_custom_rule_is_skipped_and_recorded_control(
 
 
 @pytest.mark.parametrize("option", _UNRESOLVED_OPTIONS, ids=_UNRESOLVED_IDS)
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "V36: owned by U24 (0.17.0). `custom_annotation_extension_unresolved` is not in "
-        "protokit._trust.INCOMPLETE_ANALYSIS_CATEGORIES, so an error-severity "
-        "custom annotation rule whose option does not resolve is skipped and "
-        "the schema that violates it exits 0"
-    ),
-)
 def test_v36_unresolved_error_severity_custom_rule_exits_2(tmp_path: Path, option: str) -> None:
-    """The one rule the user configured did not run; that is not a clean run."""
+    """The one rule the user configured did not run; that is not a clean run.
+
+    In 0.16.0 the schema that violates the rule exited 0.
+    """
     result = _lint_audited_service(tmp_path, option)
     # The skip has to be on the report: an exit 2 from anything else (a compile
     # that failed, a usage error) is not this finding being fixed.
@@ -362,6 +469,37 @@ def test_v36_unresolved_error_severity_custom_rule_exits_2(tmp_path: Path, optio
         f"custom rule with option {option!r} cannot have run, and the run did not exit 2: "
         f"{_outcome(result)}"
     )
+    assert _ANALYSIS_INCOMPLETE in result.stderr, _outcome(result)
+
+
+def test_v36_a_selected_rule_that_skipped_exits_2_whatever_min_severity_hides(
+    tmp_path: Path,
+) -> None:
+    """The gate follows the rules the profile selects.
+
+    A warning-level rule under ``--min-severity error`` still runs; the floor
+    only drops its findings from view (the control below shows them dropped).
+    So when it cannot run, that is still a selected rule that did not run.
+    """
+    result = _lint_audited_service(
+        tmp_path, _UNRESOLVED_OPTIONS[1], "--min-severity", "error", severity="warning"
+    )
+    assert _skips(result, "custom_annotation_extension_unresolved"), _outcome(result)
+    assert result.exit_code == 2, _outcome(result)
+    assert _ANALYSIS_INCOMPLETE in result.stderr, _outcome(result)
+
+
+def test_v36_min_severity_hides_a_resolved_rules_findings_and_exits_0_control(
+    tmp_path: Path,
+) -> None:
+    """The same rule spelled right: it runs, ``--min-severity`` hides its finding."""
+    result = _lint_audited_service(
+        tmp_path, _AUDIT_OPTION, "--min-severity", "error", severity="warning"
+    )
+    payload = _payload(result)
+    assert (payload["findings"], payload["filtered_count"]) == ([], 1), _outcome(result)
+    assert payload["runtime_warnings"] == [], _outcome(result)
+    assert result.exit_code == 0, _outcome(result)
 
 
 # ---------------------------------------------------------------------------
@@ -627,8 +765,8 @@ def test_rule_pack_exiting_while_rules_are_read_exits_2_naming_the_pack(
 # when ``acme.v1.rules`` is itself an extension, and the rule then answers from
 # that sibling: it reports ``RulesOnly``, which sets the named path, and passes
 # ``MaxOnly``, which does not. upb raises ``KeyError`` for the name, so the
-# rule is skipped with ``custom_annotation_extension_unresolved``. That skip,
-# and the exit 0 it leaves, is V36 above and is not what this pin is about.
+# rule is skipped with ``custom_annotation_extension_unresolved``. That skip is
+# V36's (it exits 2 since 0.17.0) and is not what this pin is about.
 # ``protokit.options._extension_named`` has the guard the closure lacks:
 # ``KeyError`` unless the found extension's ``full_name`` is the name asked for.
 # ---------------------------------------------------------------------------
@@ -793,3 +931,53 @@ def test_c02_c2_sub_field_option_does_not_answer_from_the_sibling_extension(
         f"the rule on {_SUB_FIELD_OPTION} answered from the sibling extension "
         f"{_SIBLING_OPTION} and reported {reported}: {_outcome(result)}"
     )
+
+
+# ---------------------------------------------------------------------------
+# V36 — the ways out that the CHANGELOG and the README name, run end to end
+# ---------------------------------------------------------------------------
+
+
+def test_v36_a_rule_turned_off_is_not_selected_so_its_skip_does_not_gate(tmp_path: Path) -> None:
+    """``--disable-rule`` unloads the rule, so there is no selected rule left to skip.
+
+    ``imports/unused`` is off in both runs: it reads an import used only by a
+    custom option as unused, which would exit 1 whatever the custom rule did.
+    """
+    option = _UNRESOLVED_OPTIONS[1]
+    quiet = ("--disable-rule", "imports/unused")
+    gated = _lint_audited_service(tmp_path / "on", option, *quiet, builtin_rules=True)
+    assert _skips(gated, "custom_annotation_extension_unresolved"), _outcome(gated)
+    assert gated.exit_code == 2, _outcome(gated)
+    off = _lint_audited_service(
+        tmp_path / "off", option, *quiet, "--disable-rule", _CUSTOM_RULE, builtin_rules=True,
+    )
+    assert _skips(off, "custom_annotation_extension_unresolved") == [], _outcome(off)
+    assert off.exit_code == 0, _outcome(off)
+
+
+#: ``PingService`` without the import: nothing it compiles with defines the
+#: option, so its rule skips unless the defining file is an input too.
+_SERVICE_WITHOUT_THE_IMPORT = _SERVICE.replace('import "acme/v1/audit.proto";\n', "").replace(
+    '    option (acme.v1.audit_level) = "high";\n', "",
+)
+
+
+def test_v36_naming_the_defining_file_as_an_input_lets_the_rule_run(tmp_path: Path) -> None:
+    """The README's way out: name the file that defines the option as an input,
+    and ``--exclude`` it from the report."""
+    service = _SERVICE_WITHOUT_THE_IMPORT
+    alone = _lint_audited_service(tmp_path / "alone", _AUDIT_OPTION, service=service)
+    assert _skips(alone, "custom_annotation_extension_unresolved"), _outcome(alone)
+    assert alone.exit_code == 2, _outcome(alone)
+    named = str(tmp_path / "both/proto/acme/v1/audit.proto")
+    both = _lint_audited_service(
+        tmp_path / "both", _AUDIT_OPTION, "--proto", named, "--exclude", "acme/v1/audit.proto",
+        service=service,
+    )
+    payload = _payload(both)
+    assert payload["runtime_warnings"] == [], _outcome(both)
+    assert sorted(f["location"].rsplit("/", 1)[-1] for f in payload["findings"]) == [
+        "Audited", "Unaudited",
+    ], _outcome(both)
+    assert both.exit_code == 1, _outcome(both)

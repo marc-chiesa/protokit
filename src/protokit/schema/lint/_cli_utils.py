@@ -356,9 +356,9 @@ def _load_descriptor_sets_to_result(
         ) as exc:
             error_exit_with_code(
                 "bad-input",
-                f"{input_path}: {_safe_for_stderr(_scrub_exc_message(exc))}",
+                f"{_safe_for_stderr(input_path)}: {_safe_for_stderr(_scrub_exc_message(exc))}",
             )
-        loaded.append((input_path, fds))
+        loaded.append((input_path, _holding_a_file(input_path, fds)))
     for input_path, fd in _in_dependency_order(_map_entries_checked_across(loaded)):
         if fd.name in seen_names:
             duplicates.append(
@@ -405,10 +405,10 @@ def _load_descriptor_sets_to_result(
             # never performed — the fail-open this release exists to close.
             # FindFileByName forces resolution here. Measured on protobuf
             # 5.27.5 under the pure-Python runtime: a missing import raises
-            # KeyError(<dependency name>), a duplicate symbol raises
-            # TypeError("Conflict register for file ..."). The RuntimeWarning
-            # Add emits first is a side effect, not the signal — do not
-            # build a warnings-capture path on it.
+            # KeyError(<dependency name>). A symbol defined twice makes Add
+            # warn, and only a second file's copy raises TypeError later, so
+            # lint's caller raises that RuntimeWarning instead, landing it in
+            # the handler below (cli.py, _load_sets_raising_protobuf_warnings).
             pool.FindFileByName(fd.name)
         except Exception as exc:
             # upb raises TypeError for every shape it rejects. The
@@ -427,13 +427,13 @@ def _load_descriptor_sets_to_result(
             # rather than any of upb's prose markers — so route on the
             # exception type, not on message text. Marker matching stays
             # for upb, whose TypeError text is the only signal it gives.
-            if isinstance(exc, KeyError) or any(
+            if isinstance(exc, KeyError) or not isinstance(exc, RuntimeWarning) and any(
                 marker in msg for marker in _MISSING_IMPORT_MARKERS
             ):
                 error_exit_with_code(
                     "missing-imports",
                     (
-                        f"{input_path}: "
+                        f"{_safe_for_stderr(input_path)}: "
                         f"{_safe_for_stderr(_scrub_exc_message(exc))}. "
                         "Rebuild the descriptor set with "
                         "'protoc --include_imports' or include "
@@ -450,7 +450,7 @@ def _load_descriptor_sets_to_result(
             # this path.
             error_exit_with_code(
                 "pool-conflict",
-                f"{input_path}: {_safe_for_stderr(_scrub_exc_message(exc))}",
+                f"{_safe_for_stderr(input_path)}: {_safe_for_stderr(_scrub_exc_message(exc))}",
             )
         root_files.append(fd.name)
         pool_names.append(fd.name)
@@ -685,7 +685,7 @@ def _in_dependency_order(
                     cycle = " -> ".join([*on_stack[on_stack.index(dep):], dep])
                     error_exit_with_code(
                         "pool-conflict",
-                        f"{first[current][0]}: import cycle: {_safe_for_stderr(cycle)}",
+                        _safe_for_stderr(f"{first[current][0]}: import cycle: {cycle}"),
                     )
                 placed[dep] = False
                 stack.append((dep, iter(first[dep][1].dependency)))
@@ -747,3 +747,22 @@ def _map_entries_checked_across(
 
 # Imported here, not at the top: published docs cite line numbers in this file.
 from protokit._pools import _refuse_map_typed_extensions_in  # noqa: E402
+
+
+def _holding_a_file(
+    input_path: Path, fds: descriptor_pb2.FileDescriptorSet,
+) -> descriptor_pb2.FileDescriptorSet:
+    """``fds``, refused with ``bad-input`` when it holds no file (C13-C1).
+
+    An empty file parses as a set with no file in it, and so do bytes holding
+    only fields a ``FileDescriptorSet`` does not declare (``b"\\x10\\x01"``).
+    Each input must hold a file, as each ``.proto`` named with ``--proto`` must
+    come back from the compile (R8).
+    """
+    if not fds.file:
+        error_exit_with_code(
+            "bad-input",
+            f"{_safe_for_stderr(input_path)}: the descriptor set holds no file, "
+            "so there is nothing in it to lint",
+        )
+    return fds

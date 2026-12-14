@@ -772,10 +772,10 @@ class TestCompleteReportsWhatTheRunRecorded:
     analysis did not complete"), which reads as a promise that every input
     was analysed. An input skipped without a record leaves both true.
 
-    The two skipped-input tests measure open gaps scheduled for later
-    releases: unknown fields are not compared, and the ``extension_unresolved``
-    warning is not gated. When either closes, its test fails; that is the
-    signal to drop the example from the prose in the same change.
+    The skipped-input test measures a gap still open: unknown fields are not
+    compared. When it closes, the test fails; that is the signal to drop the
+    example from the prose in the same change. The other one, the ungated
+    ``extension_unresolved`` warnings, closed in 0.17.0 (V35, V36).
     """
 
     def test_a_difference_in_unknown_fields_leaves_complete_true(self) -> None:
@@ -822,8 +822,8 @@ class TestCompleteReportsWhatTheRunRecorded:
             ("rule_exception", False),
             ("unloaded_rule", False),
             ("all_files_excluded", False),
-            ("extension_unresolved", True),
-            ("custom_annotation_extension_unresolved", True),
+            ("extension_unresolved", False),
+            ("custom_annotation_extension_unresolved", False),
         ],
     )
     def test_sarif_execution_successful_follows_the_gated_categories(
@@ -857,7 +857,7 @@ class TestCompleteReportsWhatTheRunRecorded:
             "`complete` reports what the run recorded, not what it covered",
             "(unknown fields) are not compared",
             "A run that records it could not finish",
-            "`custom_annotation_extension_unresolved` warnings leave it `true`",
+            "a selected rule that skipped because its extension is not in the compile pool",
         ],
     )
     def test_readme_states_what_the_fields_compute(self, phrase: str) -> None:
@@ -1543,18 +1543,18 @@ def _forging_profile_pack() -> typing.Any:
 
 
 class TestFindingTextForgeNote:
-    """A pack's finding text is flattened; a pack's profile name is not.
+    """A pack's finding text is flattened, and since 0.17.0 its profile names too.
 
     0.16.0's entry was headed "A rule pack's own text can no longer forge a
     line". Its body covers a finding's message, rule id and path. A profile
-    name a pack declares still prints raw on the stderr
-    ``info[lint-pack-profiles]:`` line, so a newline in it starts an
-    ``error[...]`` line of its own (C18-C8). When that is fixed,
-    ``test_a_profile_name_currently_starts_a_line_of_its_own`` fails: drop the
-    sentence that names the channel in the same change.
+    name a pack declares still printed raw on the stderr
+    ``info[lint-pack-profiles]:`` line then, so a newline in it started an
+    ``error[...]`` line of its own (C18-C8). 0.17.0 flattens it and says so in
+    its own entry. The 0.16.0 section keeps the scoped wording, because that is
+    what 0.16.0 did.
     """
 
-    def test_a_profile_name_currently_starts_a_line_of_its_own(
+    def test_a_profile_name_does_not_start_a_line_of_its_own(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from click.testing import CliRunner
@@ -1570,10 +1570,9 @@ class TestFindingTextForgeNote:
         ])
         assert result.exit_code == 2, (result.exit_code, result.output)
         forged = "error[lint-compile-failed]: forged by a profile name"
-        assert any(line.startswith(forged) for line in result.stderr.splitlines()), (
-            "a pack's profile name no longer starts a line of its own; the CHANGELOG still "
-            "names that channel as open, so drop the sentence in the same change"
-        )
+        lines = result.stderr.splitlines()
+        assert not any(line.startswith(forged) for line in lines), result.stderr
+        assert any(line.endswith(f"profiles=[strict {forged}]") for line in lines), result.stderr
 
     @pytest.mark.parametrize(
         "phrase",
@@ -1588,7 +1587,7 @@ class TestFindingTextForgeNote:
     def test_changelog_does_not_claim_all_pack_text(self) -> None:
         phrase = "A rule pack's own text can no longer forge a line"
         assert phrase not in _changelog_release(), _returned(
-            phrase, _WHERE_RELEASE, "a pack's profile name still prints raw on stderr"
+            phrase, _WHERE_RELEASE, "0.16.0 still printed a pack's profile name raw on stderr"
         )
 
 

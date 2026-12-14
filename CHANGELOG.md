@@ -145,6 +145,107 @@ All notable changes to `protokit` are documented here. Format loosely follows
     warning, so the messages compared equal and `protokit diff` exited 0.
     Against a repeated scalar field, 0.16.0 already reported `TYPE_CHANGED`,
     which stays beside the new difference.
+- **BREAKING — a lint rule the profile selected that recorded it did not run
+  exits 2** (audit findings V35 and V36). The `extension_unresolved` and
+  `custom_annotation_extension_unresolved` runtime warnings now count as an
+  incomplete analysis, as `rule_exception`, `unloaded_rule` and
+  `all_files_excluded` already did: `protokit lint` exits 2 with
+  `error[lint-analysis-incomplete]`, human output ends with an `INCOMPLETE:`
+  block naming the rule, `--format sarif` reports
+  `"executionSuccessful": false`, and `--format junit` adds an
+  `analysis-incomplete` error case. 0.16.0 exited by the findings alone, with
+  SARIF `true` and a passing JUnit `clean` case. `schema_version` stays
+  `"0.7"`: that version defines `executionSuccessful` by the set
+  `protokit._trust` owns, which this widens. The gate follows the rules
+  the profile selects, not what `--min-severity` shows, so a selected rule
+  that skipped exits 2 even when its findings would have been hidden. A rule
+  you do not want is turned off with `--disable-rule`, `disabled_rules` or
+  severity `"off"`, which unloads it.
+  - `options/field-behavior-consistent`, which the `default` profile and a
+    bare `protokit lint` run, records `extension_unresolved` only for a field
+    whose options hold `google.api.field_behavior`'s field number (1052)
+    while no extension in the compile pool takes that number: a descriptor
+    set carrying the annotation without the file that declares it. 0.16.0
+    exited 0 on such a set. `--proto` cannot produce one, because `protoc`
+    refuses an annotation whose extension it cannot resolve.
+  - A `[[tool.protokit.lint.custom_annotation_rules]]` entry whose `option`
+    names no extension in the compile pool (misspelled, written in the
+    parenthesised `.proto` form, or defined in a file that was not compiled)
+    is still skipped, and the run now exits 2. 0.16.0 exited 0 on a schema
+    that violates the rule, or 1 when another rule found something. The same
+    entry spelled right exits 1 with its findings, as before.
+- **A schema that never uses `google.api.field_behavior` records no
+  `extension_unresolved` warning** (audit finding V35). 0.16.0 recorded one
+  for every such file: stderr printed `protokit lint: warning
+  [extension_unresolved]: rule 'options/field-behavior-consistent' skipped on
+  file …`, `--statistics` printed `runtime-warnings: 1`, and the JSON, SARIF
+  and JUnit reports each carried it. None does now. The exit code is
+  unchanged: the rule had nothing to check. One malformed case differs under
+  pure-Python: a message field whose options hold a field number protobuf does
+  not allow (above 536,870,911) now exits 2, as upb, which cannot parse such a
+  set, already did.
+- **BREAKING — a descriptor set holding no file is refused** (audit finding
+  C13-C1). On an empty file, or a set holding only fields
+  `FileDescriptorSet` does not declare (such as the two bytes `10 01`),
+  0.16.0 exited 0 with no output, having linted nothing (SARIF
+  `executionSuccessful: true`). `protokit lint` now exits 2 with
+  `error[lint-bad-input]` naming the first such input, also when other inputs
+  hold files. No report is written.
+- **BREAKING — a profile name you write that protokit does not know exits 2**
+  (audit findings C18-C1 and C18-C2). With `profile = ["default", "typo"]`,
+  0.16.0 linted under `default` alone and exited 0 or 1 without naming
+  `typo`. With a `custom_annotation_rules` entry configured, `--profile typo`
+  ran the custom rules alone and exited by their findings. Each name given
+  to `--profile` or in `[tool.protokit.lint] profile` is now checked: one
+  that no pack protokit ships and no pack you load declares exits 2 with
+  `error[lint-unknown-profile]` naming it, after one
+  `info[lint-pack-profiles]:` line per loaded pack, and no report is
+  written. `essentials` (the README's profile with no rules yet) and its
+  alias `minimal` count as known, as does a built-in pack's profile under
+  `--no-builtin-rules`. A selection with no rule at all, such as `essentials`
+  alone, still exits 2 with `error[lint-unknown-profile]`, as in 0.16.0.
+- **A rule pack's profile names can no longer print a lint line of their
+  own** (audit finding C18-C8). When no profile you selected had a rule, lint
+  printed each loaded pack's declared profile names raw on its stderr
+  `info[lint-pack-profiles]:` lines, so a name holding a newline started a
+  line of its own, such as a forged `error[lint-...]:` line. Control
+  characters in those names now print as spaces. The 0.16.0 entry "A rule
+  pack's finding text can no longer forge a line" named this as the one
+  channel a pack writes that was still printed raw.
+- **A descriptor set's path can no longer print a lint error line of its
+  own** (audit finding E04-X1). When lint could not read, parse or load a
+  descriptor set, its `error[lint-bad-input]`, `error[lint-missing-imports]`
+  and `error[lint-pool-conflict]` lines printed the path as given, so a path
+  holding a newline started a line of its own, such as a forged
+  `error[lint-...]:` line, and an ESC byte reached the terminal. Control
+  characters in the path now print as spaces. Under pure-Python, a set
+  defining a symbol twice also printed protobuf's own `RuntimeWarning` with
+  the file name as the set wrote it, so a name holding a newline did the
+  same; that warning now becomes the `error[lint-pool-conflict]` line,
+  sanitized. Exit codes are unchanged, except as the next entry says.
+- **BREAKING — under pure-Python, a descriptor set with a file that defines
+  a message, enum, service or top-level extension twice is refused** (found
+  while fixing E04-X1). upb refuses such a set, two messages called `Record`
+  say, with
+  `error[lint-pool-conflict]`. The pure-Python pool only warned and kept the
+  second definition, so lint never read the first: 0.16.0 printed protobuf's
+  `RuntimeWarning` and exited by the findings, 0 when there were none (2 when
+  warnings were errors, as under `-W error::RuntimeWarning`). `protokit lint`
+  now raises that warning while it loads descriptor sets, so pure-Python
+  exits 2 with `error[lint-pool-conflict]`, as upb does. `protoc` does not
+  write such a set. A name that a second file defines again exits 2 as
+  before. Under pure-Python the `pool-conflict` line may no longer end with
+  protobuf's "Please fix the conflict…" advice. protobuf does not warn about
+  two fields of one message, two enum values in one scope, or two extensions
+  (with different numbers) declared inside one message that share a name.
+  Those sets still load under pure-Python and are refused under upb, as in
+  0.16.0.
+- **`lint --proto` given one file twice lints it once** (audit finding
+  E04-C4). `protokit lint --proto a.proto a.proto` (or `a.proto ./a.proto`)
+  reported each finding twice, and `--statistics` and the JSON `summary`
+  counted both, so a schema with one warning named twice exited 1 under
+  `--max-warnings 1`. Each finding is now reported once, and every count
+  (`filtered_count`, the files `--exclude` dropped) counts the file once.
 
 ### Changed
 

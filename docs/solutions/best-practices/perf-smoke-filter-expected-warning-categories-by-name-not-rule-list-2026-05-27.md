@@ -30,13 +30,15 @@ related_components:
 
 protokit's lint engine emits typed `runtime_warnings` for non-fatal conditions that the user should know about: a rule raised an exception (`rule_exception`), the profile selected a rule that's not loaded (`unloaded_rule`), severity overrides reference unloaded rules (`severities_unloaded_rule`), and — most relevant here — a rule depends on a protobuf extension that isn't registered in the compile pool (`extension_unresolved`).
 
-`extension_unresolved` is documented surface, not a bug. Rules like `options/field-behavior-consistent` (added in 0.5.0 as part of the AIP-203 well-formedness checks) expect the input proto to import `google/api/field_behavior.proto` so the rule can inspect the field's annotations. Inputs that don't import that file get the rule skipped with a warning ("rule X cannot evaluate file Y because extension Z is not in the pool"). This is correct behavior.
+`extension_unresolved` is documented surface, not a bug. Rules like `options/field-behavior-consistent` (added in 0.5.0 as part of the AIP-203 well-formedness checks) expect the input proto to import `google/api/field_behavior.proto` so the rule can inspect the field's annotations. Before 0.17.0, inputs that didn't import that file got the rule skipped with a warning ("rule X cannot evaluate file Y because extension Z is not in the pool"), by design.
 
-The perf smoke's synthetic fixture deliberately uses no external extensions — it's testing walker cost, not extension-resolution behavior. So `options/field-behavior-consistent` correctly emits one `extension_unresolved` warning per file. The original `assert not report.runtime_warnings` blanket-rejected those, masking the smoke's actual signal: a perf-regression in the walker.
+The perf smoke's synthetic fixture deliberately uses no external extensions — it's testing walker cost, not extension-resolution behavior. So, until 0.17.0, `options/field-behavior-consistent` emitted one `extension_unresolved` warning per file. The original `assert not report.runtime_warnings` blanket-rejected those, masking the smoke's actual signal: a perf-regression in the walker.
+
+**Update (0.17.0).** `options/field-behavior-consistent` now records `extension_unresolved` only for a field whose options hold `google.api.field_behavior`'s bytes while the pool lacks the extension, and the category makes the run exit 2 (audit finding V35). A schema that never uses the extension, this fixture included, records nothing, so the smoke's filter matches nothing today. The guidance below still holds for the next option-aware rule: keep the filter keyed on the category name.
 
 ## Guidance
 
-Filter the `extension_unresolved` category from the unexpected-warnings assertion **by category name**, not by curated rule list. From `tests/schema/lint/test_perf_smoke.py:187-212`:
+Filter the `extension_unresolved` category from the unexpected-warnings assertion **by category name**, not by curated rule list. From `tests/schema/lint/test_perf_smoke.py:200-225`:
 
 ```python
 # Closes the silent-pass gap on runtime warnings: if any rule
@@ -44,19 +46,19 @@ Filter the `extension_unresolved` category from the unexpected-warnings assertio
 # rule_id (unloaded_rule), those warnings would otherwise sail
 # through while the canary passes.
 #
-# Filter out `extension_unresolved` warnings: those are the
-# documented "rule X requires extension Y which isn't registered
-# in the compile pool, so the rule skips this file" surface,
-# emitted by option-aware rules added in 0.5.0+
-# (notably `options/field-behavior-consistent`, which expects
-# `google.api.field_behavior` to be imported by the input proto).
-# The synthetic smoke fixture deliberately uses no external
-# extensions, so this warning category fires once per file and
-# is unrelated to walker performance — which is what the smoke
-# canary actually tests. Counting these as "unexpected" would
-# tie the smoke to a curated list of which BUILTIN_PACKS
-# rules happen to use extensions, defeating the "future-proof
-# the smoke against BUILTIN_PACKS growth" intent above.
+# Filter out `extension_unresolved` warnings: an option-aware rule
+# records one when the schema uses an extension the compile pool
+# does not define, and skips that file. That surface is unrelated
+# to walker performance, which is what the smoke canary tests.
+# Since 0.17.0 `options/field-behavior-consistent` records it only
+# for a field whose options hold `google.api.field_behavior`'s
+# bytes, so this synthetic fixture, which uses no extension,
+# records none, and the filter matches nothing today. It stays so
+# that a later option-aware rule does not fail the smoke: counting
+# these as "unexpected" would tie the smoke to a curated list of
+# which BUILTIN_PACKS rules happen to use extensions, defeating
+# the "future-proof the smoke against BUILTIN_PACKS growth" intent
+# above.
 unexpected_warnings = tuple(
     w for w in report.runtime_warnings
     if w.category != "extension_unresolved"

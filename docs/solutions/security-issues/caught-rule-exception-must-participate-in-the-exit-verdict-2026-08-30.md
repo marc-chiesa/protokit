@@ -95,9 +95,9 @@ the report is rendered:
 #: ``LintRuntimeWarning`` categories that mean a selected rule did not run,
 #: so the findings are a lower bound on an unknown total (V33).
 INCOMPLETE_ANALYSIS_CATEGORIES: frozenset[str] = frozenset({
-    "rule_exception",
-    "unloaded_rule",
-    "all_files_excluded",
+    "rule_exception", "unloaded_rule", "all_files_excluded",
+    "extension_unresolved",
+    "custom_annotation_extension_unresolved",
 })
 
 # src/protokit/schema/lint/cli.py:174-176 — an alias to it, kept for the
@@ -122,7 +122,11 @@ The predicate moved out of the lint CLI and into `protokit._trust` in 0.16.0
 so that the exit code and every renderer read one set instead of each deciding
 for itself, and `all_files_excluded` — an `--exclude` pattern that dropped
 every named input, so the engine never ran at all — joined the gated set in
-the exit-gates unit (PR #76).
+the exit-gates unit (PR #76). In 0.17.0 the last two categories that mean a
+selected rule did not run joined it too: `extension_unresolved`, once
+`options/field-behavior-consistent` stopped recording it on schemas that never
+use `google.api.field_behavior` (gating it before that would have exited 2 on
+nearly every run), and `custom_annotation_extension_unresolved`.
 
 Three placement decisions carry the design:
 

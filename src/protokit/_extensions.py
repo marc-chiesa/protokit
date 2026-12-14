@@ -636,3 +636,20 @@ def _declarations(
                 reachable.add(child)
                 frontier.append(child)
     return declared, frozenset(reachable)
+
+
+def _holds_field(options: Any, number: int) -> bool:
+    """Whether ``options`` itself holds bytes at its field ``number``, however it holds them.
+
+    A declared field, an extension the message's class knows and bytes it keeps as
+    unknown all serialize, so the serialization answers alike for the three and on
+    both backends. ``ListFields`` does not: under upb, reading a repeated extension
+    the message does not hold gives it an empty one, which ``ListFields`` then lists
+    (see :func:`_repeated_value`). Records inside a field's own value do not count,
+    and ``options`` is not changed.
+
+    Raises:
+        google.protobuf.message.DecodeError: the serialization does not frame. A
+            parsed message's always does.
+    """
+    return any(held == number for held, _record in _records(options.SerializePartialToString()))

@@ -124,20 +124,20 @@ class Signal(NamedTuple):
 #: an ordinary run, because a filter that leaves one file standing lints that
 #: file; the blast radius is confined to runs that already analysed nothing.
 #:
-#: Two categories that also mean a rule did not run remain ungated on purpose:
-#: ``extension_unresolved`` and ``custom_annotation_extension_unresolved``.
-#: The first fires on nearly every run whose inputs lack
-#: ``google/api/field_behavior.proto``, so gating it would exit 2 almost
-#: everywhere; the honest fix is to make that rule warn only when the schema
-#: actually *uses* the extension, which is a redesign rather than a wider set
-#: here, and is 0.17.0's. Widening this set is a breaking change either way;
+#: ``extension_unresolved`` and ``custom_annotation_extension_unresolved``
+#: joined in 0.17.0 (V35, V36). The first used to fire on nearly every run
+#: whose inputs lack ``google/api/field_behavior.proto``, so it waited for
+#: ``options/field-behavior-consistent`` to record it only for a field whose
+#: options hold that extension's bytes: a schema that never uses it records
+#: nothing. A rule the profile selects gates whatever ``--min-severity``
+#: hides. Widening this set is a breaking change;
 #: ``TestIncompleteAnalysisCategoryClassification`` in
 #: ``tests/schema/lint/test_model_dataclass_changes.py`` makes every category's
 #: bucket an explicit decision rather than a default.
 INCOMPLETE_ANALYSIS_CATEGORIES: frozenset[str] = frozenset({
-    "rule_exception",
-    "unloaded_rule",
-    "all_files_excluded",
+    "rule_exception", "unloaded_rule", "all_files_excluded",
+    "extension_unresolved",
+    "custom_annotation_extension_unresolved",
 })
 
 

@@ -192,13 +192,16 @@ per_pack_segments = [
 
 - **R11 `info[lint-pack-profiles]:` lines** sanitise the dict-key
   `pack_name` via `_safe_for_stderr` (the dict keys are
-  `pack.__name__` strings, not module objects):
+  `pack.__name__` strings, not module objects). The profile names a
+  pack declares stayed raw on the same line until 0.17.0 (audit
+  finding C18-C8), a slot the "every interpolated slot" principle
+  below should have caught:
 
 ```python
 safe_pack_name = _safe_for_stderr(pack_name)
 click.echo(
     f"info[lint-pack-profiles]: pack={safe_pack_name} "
-    f"profiles=[{profiles_str}]",
+    f"profiles=[{_safe_for_stderr(profiles_str)}]",
     err=True,
 )
 ```

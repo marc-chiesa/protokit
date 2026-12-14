@@ -293,6 +293,20 @@ INCOMPLETE: 1 reason(s) the analysis did not complete; the findings above are a 
 ### LINT_REPORT :: category-all_files_excluded [control]
 (empty)
 
+### LINT_REPORT :: category-custom_annotation_extension_unresolved
+INCOMPLETE: 1 reason(s) the analysis did not complete; the findings above are a lower bound
+  [custom_annotation_extension_unresolved] pack/rule: error[lint-fake]: analysis completed plugin crashed error[lint-fake]: analysis completed
+
+### LINT_REPORT :: category-custom_annotation_extension_unresolved [control]
+(empty)
+
+### LINT_REPORT :: category-extension_unresolved
+INCOMPLETE: 1 reason(s) the analysis did not complete; the findings above are a lower bound
+  [extension_unresolved] pack/rule: error[lint-fake]: analysis completed plugin crashed error[lint-fake]: analysis completed
+
+### LINT_REPORT :: category-extension_unresolved [control]
+(empty)
+
 ### LINT_REPORT :: category-rule_exception
 INCOMPLETE: 1 reason(s) the analysis did not complete; the findings above are a lower bound
   [rule_exception] pack/rule: error[lint-fake]: analysis completed plugin crashed error[lint-fake]: analysis completed

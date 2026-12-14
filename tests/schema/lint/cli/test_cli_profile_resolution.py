@@ -536,3 +536,220 @@ class TestProfileAliasOnCliSurface:
         )
         assert "error[lint-unknown-profile]:" not in result.stderr
         assert result.exit_code != 2, result.output
+
+
+# ---------------------------------------------------------------------------
+# A profile name you write must be one protokit knows (C18-C1, C18-C2, 0.17.0)
+#
+# lint's all-unknown guard refuses a selection only when it selects no rule at
+# all. So a misspelled name beside a valid one was dropped without a word
+# (C18-C1), and a custom annotation rule, whose rules join every selection, let
+# even a name that was wrong on its own through (C18-C2). A name is known when a
+# pack protokit ships declares it, loaded or not, when a loaded pack declares
+# it, or when it is ``essentials``, which the README lists as a profile with no
+# rules yet.
+# ---------------------------------------------------------------------------
+
+import sys  # noqa: E402
+import types  # noqa: E402
+
+import pytest  # noqa: E402
+from click.testing import Result  # noqa: E402
+
+_UNKNOWN = "error[lint-unknown-profile]: "
+
+#: A method option, and a service whose second method lacks it: the custom
+#: rule in ``_CUSTOM_RULE`` reports ``Unaudited`` whenever it runs.
+_AUDIT = """\
+syntax = "proto3";
+
+package acme.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MethodOptions {
+  string audit_level = 50001;
+}
+"""
+
+_SERVICE = """\
+syntax = "proto3";
+
+package acme.v1;
+
+import "acme/v1/audit.proto";
+
+message PingRequest {}
+message PingResponse {}
+
+service PingService {
+  rpc Audited(PingRequest) returns (PingResponse) {
+    option (acme.v1.audit_level) = "high";
+  }
+  rpc Unaudited(PingRequest) returns (PingResponse);
+}
+"""
+
+_CUSTOM_RULE = """\
+[[tool.protokit.lint.custom_annotation_rules]]
+rule_suffix   = "audit-required"
+option        = "acme.v1.audit_level"
+element_kinds = ["method"]
+severity      = "error"
+"""
+
+
+def _config(tmp_path: Path, text: str) -> Path:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(text, encoding="utf-8")
+    return pyproject
+
+
+def _lint_service(tmp_path: Path, config: str, *args: str) -> Result:
+    """Lint ``PingService`` from source under ``config`` as the pyproject."""
+    proto = tmp_path / "proto"
+    for name, text in (("acme/v1/audit.proto", _AUDIT), ("acme/v1/service.proto", _SERVICE)):
+        (proto / name).parent.mkdir(parents=True, exist_ok=True)
+        (proto / name).write_text(text, encoding="utf-8")
+    flags = ["--config", str(_config(tmp_path, config)), *args]
+    service = str(proto / "acme/v1/service.proto")
+    return CliRunner().invoke(
+        lint_main, [*flags, "--proto", service, "-I", str(proto)], catch_exceptions=False,
+    )
+
+
+def _error_lines(result: Result) -> list[str]:
+    return [line for line in result.stderr.splitlines() if line.startswith("error[lint-")]
+
+
+class TestEveryWrittenProfileIsKnown:
+    def test_a_misspelled_name_beside_a_valid_one_exits_2_naming_it(
+        self, tmp_path: Path, clean_descriptor_set: Path,
+    ) -> None:
+        """C18-C1. 0.16.0 linted under ``default`` alone and exited 0."""
+        config = _config(tmp_path, '[tool.protokit.lint]\nprofile = ["default", "typo"]\n')
+        result = CliRunner().invoke(
+            lint_main, ["--config", str(config), str(clean_descriptor_set)],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 2, result.output
+        assert _error_lines(result) == [
+            f"{_UNKNOWN}profile 'typo' is not declared by any loaded pack",
+        ], result.stderr
+        # The per-pack introspection the all-unknown error prints comes first.
+        lines = result.stderr.splitlines()
+        naming = (
+            "info[lint-pack-profiles]: pack=protokit.schema.lint.rules.naming "
+            "profiles=[default, recommended]"
+        )
+        assert naming in lines, result.stderr
+        assert lines.index(naming) < lines.index(_error_lines(result)[0]), result.stderr
+        assert result.stdout == ""
+
+    def test_every_misspelled_name_is_named_once(
+        self, tmp_path: Path, clean_descriptor_set: Path,
+    ) -> None:
+        names = '["default", "typo", "recommended", "oops", "typo"]'
+        text = f"[tool.protokit.lint]\nprofile = {names}\n"
+        result = CliRunner().invoke(
+            lint_main, ["--config", str(_config(tmp_path, text)), str(clean_descriptor_set)],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 2, result.output
+        assert _error_lines(result) == [
+            f"{_UNKNOWN}profiles 'typo', 'oops' are not declared by any loaded pack",
+        ], result.stderr
+
+    @pytest.mark.parametrize(
+        "args", [("--profile", "defualt"), ()], ids=["--profile", "pyproject"],
+    )
+    def test_an_unknown_profile_exits_2_beside_custom_rules(
+        self, tmp_path: Path, args: tuple[str, ...],
+    ) -> None:
+        """C18-C2. 0.16.0 ran the custom rule alone and exited by its finding."""
+        written = "" if args else '[tool.protokit.lint]\nprofile = "nosuchprofile"\n\n'
+        result = _lint_service(tmp_path, written + _CUSTOM_RULE, *args)
+        assert result.exit_code == 2, result.output
+        name = args[1] if args else "nosuchprofile"
+        assert _error_lines(result) == [
+            f"{_UNKNOWN}profile '{name}' is not declared by any loaded pack",
+        ], result.stderr
+        assert result.stdout == ""
+
+    def test_pack_and_profile_names_cannot_forge_a_line_on_either_route(
+        self, tmp_path: Path, clean_descriptor_set: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Both errors print the same per-pack lines, with a pack's name and the
+        profile names it declares sanitized: the all-unknown guard for
+        ``["typo"]``, whose profile names printed raw until 0.17.0 (C18-C8), and
+        the check beside a known name for ``["default", "typo"]``."""
+        from protokit.schema.lint.decorator import lint_rule
+        from protokit.schema.lint.model import ElementKind, LintSeverity
+
+        @lint_rule(
+            rule_id="profiles/forge", severity=LintSeverity.WARNING,
+            profiles=("default", "x\nerror[lint-forged]: by a profile name"),
+            element=ElementKind.MESSAGE, message_template="x",
+        )
+        def forge(ctx: object) -> None:
+            return None
+
+        pack = types.ModuleType("forging_pack\nerror[lint-forged]: by a pack name")
+        pack.RULES = (forge,)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, pack.__name__, pack)
+        printed = []
+        for written in ('["typo"]', '["default", "typo"]'):
+            config = _config(tmp_path, f"[tool.protokit.lint]\nprofile = {written}\n")
+            result = CliRunner().invoke(lint_main, [
+                "--config", str(config), "--rule-pack", pack.__name__, str(clean_descriptor_set),
+            ], catch_exceptions=False)
+            assert result.exit_code == 2, result.output
+            assert _error_lines(result) == [
+                f"{_UNKNOWN}profile 'typo' is not declared by any loaded pack",
+            ], result.stderr
+            printed.append([
+                line for line in result.stderr.splitlines()
+                if line.startswith("info[lint-pack-profiles]: ")
+            ])
+        assert printed[0] == printed[1]
+        assert (
+            "info[lint-pack-profiles]: pack=forging_pack error[lint-forged]: by a pack name "
+            "profiles=[default, x error[lint-forged]: by a profile name]"
+        ) in printed[0]
+
+
+class TestKnownProfilesRun:
+    """Controls: names that are not misspellings keep running as in 0.16.0."""
+
+    @pytest.mark.parametrize("name", ["essentials", "minimal"])
+    def test_essentials_beside_default_runs(
+        self, tmp_path: Path, clean_descriptor_set: Path, name: str,
+    ) -> None:
+        """``essentials`` (``minimal`` is its alias) has no rules yet; beside
+        ``default`` it adds none, as the README says."""
+        config = _config(tmp_path, f'[tool.protokit.lint]\nprofile = ["default", "{name}"]\n')
+        result = CliRunner().invoke(
+            lint_main, ["--config", str(config), str(clean_descriptor_set)],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0, result.output
+
+    @pytest.mark.parametrize(
+        ("written", "args"),
+        [
+            ("", ()),
+            ('[tool.protokit.lint]\nprofile = "default"\n\n', ()),
+            ("", ("--profile", "proto2-strict")),
+        ],
+        ids=["implicit-default", "written-default", "unloaded-builtin-profile"],
+    )
+    def test_custom_rules_only_run_and_report(
+        self, tmp_path: Path, written: str, args: tuple[str, ...],
+    ) -> None:
+        """``--no-builtin-rules`` with custom rules only: the rules run under the
+        default profile, written or not, and under a profile a built-in pack
+        declares, which is a name protokit knows even with those packs unloaded."""
+        result = _lint_service(tmp_path, written + _CUSTOM_RULE, "--no-builtin-rules", *args)
+        assert result.exit_code == 1, result.output
+        assert "custom/audit-required" in result.stdout
+        assert _error_lines(result) == [], result.stderr

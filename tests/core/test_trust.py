@@ -121,7 +121,13 @@ class TestUntrustworthyReports:
         assert _trust.is_trustworthy(report) is False
         assert any("plugin crashed" in r for r in _trust.reasons(report))
 
-    @pytest.mark.parametrize("category", ["rule_exception", "unloaded_rule"])
+    @pytest.mark.parametrize("category", [
+        "rule_exception", "unloaded_rule",
+        # 0.17.0 (V35, V36): the rule recorded it did not run. The first used
+        # to fire on nearly every run; it now needs a field that carries the
+        # annotation.
+        "extension_unresolved", "custom_annotation_extension_unresolved",
+    ])
     def test_lint_with_a_rule_that_did_not_run(self, category: str) -> None:
         report = _lint(category)
         assert _trust.is_trustworthy(report) is False
@@ -130,12 +136,6 @@ class TestUntrustworthyReports:
     @pytest.mark.parametrize("category", [
         "severities_unloaded_rule", "min_severity_relaxed",
         "contradictory_disable_config", "unknown_rule_id",
-        # Still deferred: a rule did not run, but ``extension_unresolved``
-        # fires on nearly every run whose inputs lack
-        # ``google/api/field_behavior.proto``, so gating it would exit 2
-        # almost everywhere. The fix is to make that rule warn only when the
-        # schema uses the extension — a redesign, and 0.17.0's.
-        "extension_unresolved", "custom_annotation_extension_unresolved",
     ])
     def test_other_lint_categories_do_not_cost_trust(self, category: str) -> None:
         """Adjacent behavior: the gate reaches only what it declares."""
@@ -150,9 +150,10 @@ class TestUntrustworthyReports:
         assert _trust.is_trustworthy(_lint("all_files_excluded")) is False
 
     def test_incomplete_categories_are_the_gated_set(self) -> None:
-        assert frozenset(
-            {"rule_exception", "unloaded_rule", "all_files_excluded"},
-        ) == _trust.INCOMPLETE_ANALYSIS_CATEGORIES
+        assert frozenset({
+            "rule_exception", "unloaded_rule", "all_files_excluded",
+            "extension_unresolved", "custom_annotation_extension_unresolved",
+        }) == _trust.INCOMPLETE_ANALYSIS_CATEGORIES
 
 
 class TestUnknownReportRaises:

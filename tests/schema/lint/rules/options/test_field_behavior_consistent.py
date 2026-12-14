@@ -545,32 +545,22 @@ class TestMultipleViolationsAlphabeticOrder:
 
 
 class TestExtensionUnresolved:
-    def test_field_behavior_proto_absent_emits_warning_and_skips(
+    def test_an_annotated_field_without_the_extension_emits_warning_and_skips(
         self, tmp_path: Path,
     ) -> None:
-        """When ``google/api/field_behavior.proto`` is not in the compile
-        set, the rule cannot resolve the extension. It emits a single
-        ``extension_unresolved`` runtime warning (per (rule_id, file)
-        dedup) and produces zero findings.
+        """A field whose options hold bytes at 1052, in a pool without
+        ``google.api.field_behavior``, is one the rule cannot check. It
+        emits a single ``extension_unresolved`` runtime warning (per
+        (rule_id, file) dedup) and produces zero findings.
 
-        The user proto here doesn't actually USE the extension — it
-        just exists in a compile set that doesn't include the
-        field_behavior proto. The rule's KeyError-on-FindExtensionByName
-        path fires regardless of whether the field carries the
-        annotation, so the warning surfaces on every walked file.
+        Only a descriptor set can carry that: ``protoc`` refuses an
+        annotation whose extension it cannot resolve. So the set is
+        hand-built (``_annotated_file``, at the end of this module), and
+        no file in it declares the extension. A field with no such bytes
+        records nothing (``test_a_field_without_the_annotation_records_nothing``).
         """
-        # User proto without the field_behavior import — compiles fine.
-        user_proto = (
-            'syntax = "proto3";\n\n'
-            "package user;\n\n"
-            "message M {\n"
-            "    string a = 1;\n"
-            "}\n"
-        )
-        report = _run(
-            tmp_path,
-            {"user/msg.proto": user_proto},
-            include_field_behavior=False,
+        report = _run_set(
+            tmp_path, [_annotated_file("user/msg.proto", [_REQUIRED_AT_1052])],
         )
         assert report.findings == ()
         warnings = [
@@ -589,25 +579,35 @@ class TestExtensionUnresolved:
         """The rule walks N fields per file; the unresolved-extension
         warning must fire AT MOST ONCE per (rule_id, file_name) pair.
         """
-        user_proto = (
-            'syntax = "proto3";\n\n'
-            "package user;\n\n"
-            "message M {\n"
-            "    string a = 1;\n"
-            "    string b = 2;\n"
-            "    string c = 3;\n"
-            "}\n"
-        )
-        report = _run(
+        report = _run_set(
             tmp_path,
-            {"user/msg.proto": user_proto},
-            include_field_behavior=False,
+            [_annotated_file("user/msg.proto", [_REQUIRED_AT_1052] * 3)],
         )
         warnings = [
             w for w in report.runtime_warnings
             if w.category == "extension_unresolved"
         ]
         assert len(warnings) == 1
+
+    def test_a_field_without_the_annotation_records_nothing(
+        self, tmp_path: Path,
+    ) -> None:
+        """The same pool without the extension, and a field that holds
+        no bytes at 1052: nothing to check, so nothing is skipped. In
+        0.16.0 the rule recorded the warning for every such file (V35).
+        """
+        user_proto = (
+            'syntax = "proto3";\n\n'
+            "package user;\n\n"
+            "message M {\n"
+            "    string a = 1;\n"
+            "}\n"
+        )
+        report = _run(
+            tmp_path, {"user/msg.proto": user_proto}, include_field_behavior=False,
+        )
+        assert report.findings == ()
+        assert report.runtime_warnings == ()
 
 
 # ---------------------------------------------------------------------------
@@ -727,48 +727,24 @@ class TestCrossRunDedupReset:
     def test_second_run_reemits_warning_on_same_engine(
         self, tmp_path: Path,
     ) -> None:
-        """Run engine.run() twice on the same engine against the same
-        proto file without field_behavior.proto. The second run must
-        emit its own extension_unresolved warning (NOT silently
-        suppress it due to dedup state from the first run).
+        """Run engine.run() twice on the same engine against a field the
+        rule cannot check (its options hold bytes at 1052 and the pool
+        has no ``google.api.field_behavior``). The second run must emit
+        its own extension_unresolved warning (NOT silently suppress it
+        due to dedup state from the first run).
+
+        Both runs read the same result, so they skip the same
+        (rule_id, file) pair: exactly the key a dedup set left over from
+        the first run would suppress.
         """
-        # Two separate compile dirs (compile fails fixture across runs
-        # if we reuse one tmp_path without rewriting).
-        sub_a = tmp_path / "run_a"
-        sub_b = tmp_path / "run_b"
-        sub_a.mkdir()
-        sub_b.mkdir()
-
-        user_proto = (
-            'syntax = "proto3";\n\n'
-            "package user;\n\n"
-            "message M {\n"
-            "    string a = 1;\n"
-            "}\n"
+        result = _annotated_result(
+            tmp_path, [_annotated_file("user/msg.proto", [_REQUIRED_AT_1052])],
         )
-
-        def _make_result(sub: Path) -> Any:
-            p = sub / "user" / "msg.proto"
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(user_proto)
-            return compile_protos_to_result(
-                paths=[p],
-                proto_paths=[str(sub)],
-            )
-
-        result_a = _make_result(sub_a)
-        result_b = _make_result(sub_b)
-
         engine = LintEngine()
         engine.load_rule_pack(field_behavior)
-        profile = LintProfile(
-            name="_test_isolation",
-            rule_ids=frozenset({RULE_ID}),
-            min_severity=LintSeverity.INFO,
-        )
 
-        r1 = engine.run(result_a, profile=profile)
-        r2 = engine.run(result_b, profile=profile)
+        r1 = engine.run(result, profile=_ISOLATION_PROFILE)
+        r2 = engine.run(result, profile=_ISOLATION_PROFILE)
 
         warns_a = [
             w for w in r1.runtime_warnings
@@ -799,24 +775,8 @@ class TestCrossEngineDedupIsolation:
     def test_independent_engines_each_emit_warning(
         self, tmp_path: Path,
     ) -> None:
-        user_proto = (
-            'syntax = "proto3";\n\n'
-            "package user;\n\n"
-            "message M {\n"
-            "    string a = 1;\n"
-            "}\n"
-        )
-        p = tmp_path / "user" / "msg.proto"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(user_proto)
-        result = compile_protos_to_result(
-            paths=[p],
-            proto_paths=[str(tmp_path)],
-        )
-        profile = LintProfile(
-            name="_test_isolation",
-            rule_ids=frozenset({RULE_ID}),
-            min_severity=LintSeverity.INFO,
+        result = _annotated_result(
+            tmp_path, [_annotated_file("user/msg.proto", [_REQUIRED_AT_1052])],
         )
 
         engine_a = LintEngine()
@@ -824,8 +784,8 @@ class TestCrossEngineDedupIsolation:
         engine_b = LintEngine()
         engine_b.load_rule_pack(field_behavior)
 
-        r_a = engine_a.run(result, profile=profile)
-        r_b = engine_b.run(result, profile=profile)
+        r_a = engine_a.run(result, profile=_ISOLATION_PROFILE)
+        r_b = engine_b.run(result, profile=_ISOLATION_PROFILE)
 
         assert len([
             w for w in r_a.runtime_warnings
@@ -929,19 +889,11 @@ class TestParamHygiene:
         self, tmp_path: Path,
     ) -> None:
         # Nested components, each under the filesystem's 255-byte per-name
-        # limit, so it is the composed path that must be bounded.
+        # limit, as a compiled file's name would be; the file is hand-built,
+        # so it is the composed name that must be bounded.
         long_dir = "/".join("d" * 200 for _ in range(3))
-        user_proto = (
-            'syntax = "proto3";\n\n'
-            "package user;\n\n"
-            "message M {\n"
-            "    string a = 1;\n"
-            "}\n"
-        )
-        report = _run(
-            tmp_path,
-            {f"{long_dir}/msg.proto": user_proto},
-            include_field_behavior=False,
+        report = _run_set(
+            tmp_path, [_annotated_file(f"{long_dir}/msg.proto", [_REQUIRED_AT_1052])],
         )
 
         warnings = [
@@ -967,3 +919,194 @@ class TestParamHygiene:
     # and a forged NDJSON record. Writing a test here anyway would pass with
     # the sanitizer deleted, which is the exact failure this whole branch
     # exists to remove.
+
+
+# ---------------------------------------------------------------------------
+# Hand-built descriptor sets whose field options hold field_behavior's bytes
+# with no file declaring the extension (V35, 0.17.0). Appended below every
+# test so that no line a document cites moves.
+# ---------------------------------------------------------------------------
+
+from google.protobuf import descriptor_pb2  # noqa: E402
+
+from protokit import _extensions  # noqa: E402
+from protokit.schema.compile import CompileResult  # noqa: E402
+from protokit.schema.lint._cli_utils import _load_descriptor_sets_to_result  # noqa: E402
+
+#: ``(google.api.field_behavior) = REQUIRED`` as a ``FieldOptions`` record:
+#: field 1052, varint, value 2.
+_REQUIRED_AT_1052 = bytes.fromhex("e04102")
+#: ``[OPTIONAL, REQUIRED]``, packed, at field 1052.
+_PACKED_AT_1052 = bytes.fromhex("e241020102")
+#: A record of an option nothing declares, at field 50000.
+_OTHER_AT_50000 = bytes.fromhex("80b51801")
+
+_ISOLATION_PROFILE = LintProfile(
+    name="_test_isolation",
+    rule_ids=frozenset({RULE_ID}),
+    min_severity=LintSeverity.INFO,
+)
+
+
+def _annotated_file(
+    name: str, per_field_options: list[bytes], *, package: str = "user",
+) -> descriptor_pb2.FileDescriptorProto:
+    """A file whose message ``M`` has a string field per entry, its options holding those bytes."""
+    file = descriptor_pb2.FileDescriptorProto(name=name, package=package, syntax="proto3")
+    message = file.message_type.add(name="M")
+    for number, raw in enumerate(per_field_options, start=1):
+        field = message.field.add(
+            name=f"f{number}",
+            number=number,
+            json_name=f"f{number}",
+            type=descriptor_pb2.FieldDescriptorProto.TYPE_STRING,
+            label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+        )
+        field.options.MergeFromString(raw)
+    return file
+
+
+def _annotated_result(
+    tmp_path: Path, files: list[descriptor_pb2.FileDescriptorProto],
+) -> CompileResult:
+    """``files`` as one descriptor set, loaded the way ``protokit lint`` loads it."""
+    path = tmp_path / "annotated.binpb"
+    path.write_bytes(descriptor_pb2.FileDescriptorSet(file=files).SerializeToString())
+    return _load_descriptor_sets_to_result((path,))
+
+
+def _run_set(tmp_path: Path, files: list[descriptor_pb2.FileDescriptorProto]) -> LintReport:
+    """Run the rule alone over ``files``, loaded as a descriptor set."""
+    engine = LintEngine()
+    engine.load_rule_pack(field_behavior)
+    return engine.run(_annotated_result(tmp_path, files), profile=_ISOLATION_PROFILE)
+
+
+def _unresolved(report: LintReport) -> list[str]:
+    """The message of each ``extension_unresolved`` warning on ``report``."""
+    return [w.message for w in report.runtime_warnings if w.category == "extension_unresolved"]
+
+
+class TestSkipNeedsTheAnnotation:
+    """Which fields the skip counts once narrowed (V35, 0.17.0).
+
+    The rule records ``extension_unresolved`` only for a field whose options
+    hold bytes at 1052 that no extension in the pool takes. Before 0.17.0 it
+    recorded one for every file whose pool lacked the extension, and gating
+    that would have exited 2 on almost every run. ``TestExtensionUnresolved``
+    holds the varint form and the plain schema; these hold the rest.
+    """
+
+    def test_packed_bytes_count_as_the_annotation(self, tmp_path: Path) -> None:
+        report = _run_set(tmp_path, [_annotated_file("user/msg.proto", [_PACKED_AT_1052])])
+        assert len(_unresolved(report)) == 1
+
+    def test_bytes_of_another_option_record_nothing(self, tmp_path: Path) -> None:
+        report = _run_set(tmp_path, [_annotated_file("user/msg.proto", [_OTHER_AT_50000])])
+        assert _unresolved(report) == []
+
+    def test_bytes_an_extension_in_the_pool_takes_record_nothing(self, tmp_path: Path) -> None:
+        """Field 1052 belongs to whichever extension the pool declares there.
+
+        Here ``user.sensitivity`` takes the number, so the bytes are that
+        option's, and the rule, which reads only ``google.api.field_behavior``,
+        has nothing it could check.
+        """
+        descriptor_file = descriptor_pb2.FileDescriptorProto.FromString(
+            descriptor_pb2.DESCRIPTOR.serialized_pb,
+        )
+        own = descriptor_pb2.FileDescriptorProto(
+            name="user/own.proto",
+            package="user",
+            syntax="proto3",
+            dependency=["google/protobuf/descriptor.proto"],
+        )
+        own.extension.add(
+            name="sensitivity",
+            number=1052,
+            json_name="sensitivity",
+            type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+            label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+            extendee=".google.protobuf.FieldOptions",
+        )
+        user = _annotated_file("user/msg.proto", [bytes.fromhex("e04103")])
+        user.dependency.append("user/own.proto")
+        report = _run_set(tmp_path, [descriptor_file, own, user])
+        assert _unresolved(report) == []
+
+    def test_only_a_file_with_an_annotated_field_records_it(self, tmp_path: Path) -> None:
+        report = _run_set(tmp_path, [
+            _annotated_file("user/plain/plain.proto", [b""], package="user.plain"),
+            _annotated_file("user/msg.proto", [b"", _REQUIRED_AT_1052]),
+        ])
+        messages = _unresolved(report)
+        assert len(messages) == 1
+        assert "user/msg.proto" in messages[0]
+
+    @pytest.mark.parametrize(
+        "record", [_REQUIRED_AT_1052, _PACKED_AT_1052], ids=["varint", "packed"],
+    )
+    @pytest.mark.parametrize("from_the_file", [False, True], ids=["GetOptions", "file-proto"])
+    def test_either_way_options_are_read_the_bytes_are_seen(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_the_file: bool, record: bytes,
+    ) -> None:
+        """``options_of`` reads ``GetOptions()``, or the field's file when the
+        default pool extends ``FieldOptions``. A full suite run registers such
+        extensions while a focused run does not, so each path is forced here.
+        """
+        monkeypatch.setattr(_extensions, "_default_pool_extends", lambda _kind: from_the_file)
+        report = _run_set(tmp_path, [_annotated_file("user/msg.proto", [record])])
+        assert len(_unresolved(report)) == 1
+
+    def test_descriptor_proto_in_the_pool_does_not_hide_the_skip(self, tmp_path: Path) -> None:
+        """``FieldOptions`` is in the pool and nothing takes 1052, so the bytes count."""
+        descriptor_file = descriptor_pb2.FileDescriptorProto.FromString(
+            descriptor_pb2.DESCRIPTOR.serialized_pb,
+        )
+        user = _annotated_file("user/msg.proto", [_REQUIRED_AT_1052])
+        user.dependency.append("google/protobuf/descriptor.proto")
+        report = _run_set(tmp_path, [descriptor_file, user])
+        assert len(_unresolved(report)) == 1
+
+    @pytest.mark.parametrize(
+        "record",
+        [bytes.fromhex("1801") + _REQUIRED_AT_1052, _REQUIRED_AT_1052 + _OTHER_AT_50000],
+        ids=["after-deprecated", "before-another-option"],
+    )
+    def test_the_annotation_beside_another_option_is_seen(
+        self, tmp_path: Path, record: bytes,
+    ) -> None:
+        report = _run_set(tmp_path, [_annotated_file("user/msg.proto", [record])])
+        assert len(_unresolved(report)) == 1
+
+    def test_bytes_inside_another_options_value_record_nothing(self, tmp_path: Path) -> None:
+        """Only the options' own records count: here 1052's record is the payload
+        of a length-delimited option at field 50000."""
+        inside = bytes.fromhex("82b51803") + _REQUIRED_AT_1052
+        report = _run_set(tmp_path, [_annotated_file("user/msg.proto", [inside])])
+        assert _unresolved(report) == []
+
+    def test_an_extension_declared_inside_a_message_takes_the_number_too(
+        self, tmp_path: Path,
+    ) -> None:
+        descriptor_file = descriptor_pb2.FileDescriptorProto.FromString(
+            descriptor_pb2.DESCRIPTOR.serialized_pb,
+        )
+        own = descriptor_pb2.FileDescriptorProto(
+            name="user/own.proto",
+            package="user",
+            syntax="proto3",
+            dependency=["google/protobuf/descriptor.proto"],
+        )
+        own.message_type.add(name="Holder").extension.add(
+            name="sensitivity",
+            number=1052,
+            json_name="sensitivity",
+            type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+            label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+            extendee=".google.protobuf.FieldOptions",
+        )
+        user = _annotated_file("user/msg.proto", [bytes.fromhex("e04103")])
+        user.dependency.append("user/own.proto")
+        report = _run_set(tmp_path, [descriptor_file, own, user])
+        assert _unresolved(report) == []
