@@ -181,8 +181,9 @@ All notable changes to `protokit` are documented here. Format loosely follows
   file …`, `--statistics` printed `runtime-warnings: 1`, and the JSON, SARIF
   and JUnit reports each carried it. None does now. The exit code is
   unchanged: the rule had nothing to check. One malformed case differs under
-  pure-Python: field options holding a field number protobuf does not allow
-  (above 536,870,911) now exit 2, as upb, which cannot parse them, already did.
+  pure-Python: a message field whose options hold a field number protobuf does
+  not allow (above 536,870,911) now exits 2, as upb, which cannot parse such a
+  set, already did.
 - **BREAKING — a descriptor set holding no file is refused** (audit finding
   C13-C1). On an empty file, or a set holding only fields
   `FileDescriptorSet` does not declare (such as the two bytes `10 01`),
@@ -200,9 +201,9 @@ All notable changes to `protokit` are documented here. Format loosely follows
   `error[lint-unknown-profile]` naming it, after one
   `info[lint-pack-profiles]:` line per loaded pack, and no report is
   written. `essentials` (the README's profile with no rules yet) and its
-  alias `minimal` count as known, as does a built-in pack's profile under `--no-builtin-rules`. A
-  selection with no rule at all, such as `essentials` alone, still exits 2
-  with `error[lint-unknown-profile]`, as in 0.16.0.
+  alias `minimal` count as known, as does a built-in pack's profile under
+  `--no-builtin-rules`. A selection with no rule at all, such as `essentials`
+  alone, still exits 2 with `error[lint-unknown-profile]`, as in 0.16.0.
 - **A rule pack's profile names can no longer print a lint line of their
   own** (audit finding C18-C8). When no profile you selected had a rule, lint
   printed each loaded pack's declared profile names raw on its stderr
@@ -236,8 +237,9 @@ All notable changes to `protokit` are documented here. Format loosely follows
   before. Under pure-Python the `pool-conflict` line may no longer end with
   protobuf's "Please fix the conflict…" advice. protobuf does not warn about
   two fields of one message, two enum values in one scope, or two extensions
-  declared inside one message that share a name. Those sets still load under
-  pure-Python and are refused under upb, as in 0.16.0.
+  (with different numbers) declared inside one message that share a name.
+  Those sets still load under pure-Python and are refused under upb, as in
+  0.16.0.
 - **`lint --proto` given one file twice lints it once** (audit finding
   E04-C4). `protokit lint --proto a.proto a.proto` (or `a.proto ./a.proto`)
   reported each finding twice, and `--statistics` and the JSON `summary`
