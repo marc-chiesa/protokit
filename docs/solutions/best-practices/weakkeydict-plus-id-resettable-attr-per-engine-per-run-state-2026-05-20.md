@@ -199,7 +199,7 @@ def _emit_unresolved_extension(ctx: FieldLintContext) -> None:
 
 ```python
 def test_second_run_reemits_warning_on_same_engine(tmp_path):
-    # Build identical compile inputs in two scratch dirs.
+    # Two identical inputs, each with a field the rule must skip (since 0.17.0).
     result_a = _make_result(tmp_path / "run_a")
     result_b = _make_result(tmp_path / "run_b")
     engine = LintEngine()

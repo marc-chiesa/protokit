@@ -645,7 +645,8 @@ Since 0.17.0 every profile name you write, with `--profile` or in
 built-in pack declares (even under `--no-builtin-rules`), a name a
 `--rule-pack` you load declares, or `essentials`. Any other name
 exits 2 with `error[lint-unknown-profile]:`, even beside names that
-are known; 0.16.0 dropped it without a word.
+are known; 0.16.0 dropped it without a word. A selection with no rule
+at all, such as `essentials` alone, exits 2 the same way.
 
 | Profile | Rules | Purpose |
 |---------|-------|---------|

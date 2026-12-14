@@ -389,15 +389,21 @@ _UNRESOLVED_OPTIONS = (f"({_AUDIT_OPTION})", "acme.v1.no_such_option")
 _UNRESOLVED_IDS = ("parenthesised-option", "option-not-in-the-pool")
 
 
-def _lint_audited_service(root: Path, option: str, *extra: str, severity: str = "error") -> Result:
+def _lint_audited_service(
+    root: Path, option: str, *extra: str, severity: str = "error", builtin_rules: bool = False,
+    service: str | None = None,
+) -> Result:
     """Lint ``PingService`` with one custom annotation rule, at ``severity``.
 
     ``option`` is the only variable between the V36 pins and their control.
     ``--no-builtin-rules`` leaves the custom rule as the only rule selected
-    (see the module docstring). ``extra`` flags follow the inputs.
+    (see the module docstring) unless ``builtin_rules``. ``service`` replaces
+    the schema's source. ``extra`` flags follow the inputs.
     """
     proto_root = root / "proto"
-    _write_tree(proto_root, {"acme/v1/audit.proto": _AUDIT, "acme/v1/service.proto": _SERVICE})
+    _write_tree(proto_root, {
+        "acme/v1/audit.proto": _AUDIT, "acme/v1/service.proto": service or _SERVICE,
+    })
     config = root / "pyproject.toml"
     config.write_text(
         textwrap.dedent(
@@ -411,9 +417,9 @@ def _lint_audited_service(root: Path, option: str, *extra: str, severity: str = 
         ),
         encoding="utf-8",
     )
-    service = str(proto_root / "acme/v1/service.proto")
-    flags = ("--config", str(config), "--no-builtin-rules")
-    return _lint(*flags, "--proto", service, "-I", str(proto_root), *extra)
+    flags = ("--config", str(config), *(() if builtin_rules else ("--no-builtin-rules",)))
+    schema = str(proto_root / "acme/v1/service.proto")
+    return _lint(*flags, "--proto", schema, "-I", str(proto_root), *extra)
 
 
 def test_v36_resolved_custom_rule_reports_the_violation_and_exits_1_control(
@@ -925,3 +931,53 @@ def test_c02_c2_sub_field_option_does_not_answer_from_the_sibling_extension(
         f"the rule on {_SUB_FIELD_OPTION} answered from the sibling extension "
         f"{_SIBLING_OPTION} and reported {reported}: {_outcome(result)}"
     )
+
+
+# ---------------------------------------------------------------------------
+# V36 — the ways out that the CHANGELOG and the README name, run end to end
+# ---------------------------------------------------------------------------
+
+
+def test_v36_a_rule_turned_off_is_not_selected_so_its_skip_does_not_gate(tmp_path: Path) -> None:
+    """``--disable-rule`` unloads the rule, so there is no selected rule left to skip.
+
+    ``imports/unused`` is off in both runs: it reads an import used only by a
+    custom option as unused, which would exit 1 whatever the custom rule did.
+    """
+    option = _UNRESOLVED_OPTIONS[1]
+    quiet = ("--disable-rule", "imports/unused")
+    gated = _lint_audited_service(tmp_path / "on", option, *quiet, builtin_rules=True)
+    assert _skips(gated, "custom_annotation_extension_unresolved"), _outcome(gated)
+    assert gated.exit_code == 2, _outcome(gated)
+    off = _lint_audited_service(
+        tmp_path / "off", option, *quiet, "--disable-rule", _CUSTOM_RULE, builtin_rules=True,
+    )
+    assert _skips(off, "custom_annotation_extension_unresolved") == [], _outcome(off)
+    assert off.exit_code == 0, _outcome(off)
+
+
+#: ``PingService`` without the import: nothing it compiles with defines the
+#: option, so its rule skips unless the defining file is an input too.
+_SERVICE_WITHOUT_THE_IMPORT = _SERVICE.replace('import "acme/v1/audit.proto";\n', "").replace(
+    '    option (acme.v1.audit_level) = "high";\n', "",
+)
+
+
+def test_v36_naming_the_defining_file_as_an_input_lets_the_rule_run(tmp_path: Path) -> None:
+    """The README's way out: name the file that defines the option as an input,
+    and ``--exclude`` it from the report."""
+    service = _SERVICE_WITHOUT_THE_IMPORT
+    alone = _lint_audited_service(tmp_path / "alone", _AUDIT_OPTION, service=service)
+    assert _skips(alone, "custom_annotation_extension_unresolved"), _outcome(alone)
+    assert alone.exit_code == 2, _outcome(alone)
+    named = str(tmp_path / "both/proto/acme/v1/audit.proto")
+    both = _lint_audited_service(
+        tmp_path / "both", _AUDIT_OPTION, "--proto", named, "--exclude", "acme/v1/audit.proto",
+        service=service,
+    )
+    payload = _payload(both)
+    assert payload["runtime_warnings"] == [], _outcome(both)
+    assert sorted(f["location"].rsplit("/", 1)[-1] for f in payload["findings"]) == [
+        "Audited", "Unaudited",
+    ], _outcome(both)
+    assert both.exit_code == 1, _outcome(both)

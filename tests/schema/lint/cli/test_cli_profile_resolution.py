@@ -637,11 +637,13 @@ class TestEveryWrittenProfileIsKnown:
             f"{_UNKNOWN}profile 'typo' is not declared by any loaded pack",
         ], result.stderr
         # The per-pack introspection the all-unknown error prints comes first.
-        assert (
+        lines = result.stderr.splitlines()
+        naming = (
             "info[lint-pack-profiles]: pack=protokit.schema.lint.rules.naming "
             "profiles=[default, recommended]"
-            in result.stderr
         )
+        assert naming in lines, result.stderr
+        assert lines.index(naming) < lines.index(_error_lines(result)[0]), result.stderr
         assert result.stdout == ""
 
     def test_every_misspelled_name_is_named_once(
@@ -674,11 +676,13 @@ class TestEveryWrittenProfileIsKnown:
         ], result.stderr
         assert result.stdout == ""
 
-    def test_pack_and_profile_names_cannot_forge_a_line_here(
+    def test_pack_and_profile_names_cannot_forge_a_line_on_either_route(
         self, tmp_path: Path, clean_descriptor_set: Path, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """The per-pack lines this error prints are sanitized, a pack's name and
-        the profile names it declares alike."""
+        """Both errors print the same per-pack lines, with a pack's name and the
+        profile names it declares sanitized: the all-unknown guard for
+        ``["typo"]``, whose profile names printed raw until 0.17.0 (C18-C8), and
+        the check beside a known name for ``["default", "typo"]``."""
         from protokit.schema.lint.decorator import lint_rule
         from protokit.schema.lint.model import ElementKind, LintSeverity
 
@@ -693,18 +697,25 @@ class TestEveryWrittenProfileIsKnown:
         pack = types.ModuleType("forging_pack\nerror[lint-forged]: by a pack name")
         pack.RULES = (forge,)  # type: ignore[attr-defined]
         monkeypatch.setitem(sys.modules, pack.__name__, pack)
-        config = _config(tmp_path, '[tool.protokit.lint]\nprofile = ["default", "typo"]\n')
-        result = CliRunner().invoke(lint_main, [
-            "--config", str(config), "--rule-pack", pack.__name__, str(clean_descriptor_set),
-        ], catch_exceptions=False)
-        assert result.exit_code == 2, result.output
-        assert _error_lines(result) == [
-            f"{_UNKNOWN}profile 'typo' is not declared by any loaded pack",
-        ], result.stderr
+        printed = []
+        for written in ('["typo"]', '["default", "typo"]'):
+            config = _config(tmp_path, f"[tool.protokit.lint]\nprofile = {written}\n")
+            result = CliRunner().invoke(lint_main, [
+                "--config", str(config), "--rule-pack", pack.__name__, str(clean_descriptor_set),
+            ], catch_exceptions=False)
+            assert result.exit_code == 2, result.output
+            assert _error_lines(result) == [
+                f"{_UNKNOWN}profile 'typo' is not declared by any loaded pack",
+            ], result.stderr
+            printed.append([
+                line for line in result.stderr.splitlines()
+                if line.startswith("info[lint-pack-profiles]: ")
+            ])
+        assert printed[0] == printed[1]
         assert (
-            "pack=forging_pack error[lint-forged]: by a pack name "
+            "info[lint-pack-profiles]: pack=forging_pack error[lint-forged]: by a pack name "
             "profiles=[default, x error[lint-forged]: by a profile name]"
-        ) in result.stderr
+        ) in printed[0]
 
 
 class TestKnownProfilesRun:

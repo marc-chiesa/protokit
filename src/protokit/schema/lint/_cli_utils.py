@@ -405,10 +405,10 @@ def _load_descriptor_sets_to_result(
             # never performed — the fail-open this release exists to close.
             # FindFileByName forces resolution here. Measured on protobuf
             # 5.27.5 under the pure-Python runtime: a missing import raises
-            # KeyError(<dependency name>), a duplicate symbol raises
-            # TypeError("Conflict register for file ..."). The RuntimeWarning
-            # Add emits first is a side effect, not the signal — do not
-            # build a warnings-capture path on it.
+            # KeyError(<dependency name>). A symbol defined twice makes Add
+            # warn, and only a second file's copy raises TypeError later, so
+            # lint's caller raises that RuntimeWarning instead, landing it in
+            # the handler below (cli.py, _load_sets_raising_protobuf_warnings).
             pool.FindFileByName(fd.name)
         except Exception as exc:
             # upb raises TypeError for every shape it rejects. The

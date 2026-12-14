@@ -1057,3 +1057,56 @@ class TestSkipNeedsTheAnnotation:
         monkeypatch.setattr(_extensions, "_default_pool_extends", lambda _kind: from_the_file)
         report = _run_set(tmp_path, [_annotated_file("user/msg.proto", [record])])
         assert len(_unresolved(report)) == 1
+
+    def test_descriptor_proto_in_the_pool_does_not_hide_the_skip(self, tmp_path: Path) -> None:
+        """``FieldOptions`` is in the pool and nothing takes 1052, so the bytes count."""
+        descriptor_file = descriptor_pb2.FileDescriptorProto.FromString(
+            descriptor_pb2.DESCRIPTOR.serialized_pb,
+        )
+        user = _annotated_file("user/msg.proto", [_REQUIRED_AT_1052])
+        user.dependency.append("google/protobuf/descriptor.proto")
+        report = _run_set(tmp_path, [descriptor_file, user])
+        assert len(_unresolved(report)) == 1
+
+    @pytest.mark.parametrize(
+        "record",
+        [bytes.fromhex("1801") + _REQUIRED_AT_1052, _REQUIRED_AT_1052 + _OTHER_AT_50000],
+        ids=["after-deprecated", "before-another-option"],
+    )
+    def test_the_annotation_beside_another_option_is_seen(
+        self, tmp_path: Path, record: bytes,
+    ) -> None:
+        report = _run_set(tmp_path, [_annotated_file("user/msg.proto", [record])])
+        assert len(_unresolved(report)) == 1
+
+    def test_bytes_inside_another_options_value_record_nothing(self, tmp_path: Path) -> None:
+        """Only the options' own records count: here 1052's record is the payload
+        of a length-delimited option at field 50000."""
+        inside = bytes.fromhex("82b51803") + _REQUIRED_AT_1052
+        report = _run_set(tmp_path, [_annotated_file("user/msg.proto", [inside])])
+        assert _unresolved(report) == []
+
+    def test_an_extension_declared_inside_a_message_takes_the_number_too(
+        self, tmp_path: Path,
+    ) -> None:
+        descriptor_file = descriptor_pb2.FileDescriptorProto.FromString(
+            descriptor_pb2.DESCRIPTOR.serialized_pb,
+        )
+        own = descriptor_pb2.FileDescriptorProto(
+            name="user/own.proto",
+            package="user",
+            syntax="proto3",
+            dependency=["google/protobuf/descriptor.proto"],
+        )
+        own.message_type.add(name="Holder").extension.add(
+            name="sensitivity",
+            number=1052,
+            json_name="sensitivity",
+            type=descriptor_pb2.FieldDescriptorProto.TYPE_INT32,
+            label=descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL,
+            extendee=".google.protobuf.FieldOptions",
+        )
+        user = _annotated_file("user/msg.proto", [bytes.fromhex("e04103")])
+        user.dependency.append("user/own.proto")
+        report = _run_set(tmp_path, [descriptor_file, own, user])
+        assert _unresolved(report) == []

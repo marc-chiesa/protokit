@@ -1003,7 +1003,7 @@ def _main_impl(
                 "mode (only applies with --proto)",
                 err=True,
             )
-        result = _load_sets_holding_back_protobuf_warnings(inputs)
+        result = _load_sets_raising_protobuf_warnings(inputs)
     result = _each_root_once(result)
     # Build the engine and load BUILTIN_PACKS first, then any user
     # packs supplied via --rule-pack. The order matters because
@@ -1288,7 +1288,7 @@ def _main_impl(
             safe_pack_name = _safe_for_stderr(pack_name)
             click.echo(
                 f"info[lint-pack-profiles]: pack={safe_pack_name} "
-                f"profiles=[{profiles_str}]",
+                f"profiles=[{_safe_for_stderr(profiles_str)}]",
                 err=True,
             )
         # Multi-profile error names each profile; single-profile keeps
@@ -1679,17 +1679,18 @@ def _refuse_unknown_profiles(
     )
 
 
-def _load_sets_holding_back_protobuf_warnings(inputs: tuple[Path, ...]) -> CompileResult:
-    """``_load_descriptor_sets_to_result``, without protobuf's own ``RuntimeWarning``.
+def _load_sets_raising_protobuf_warnings(inputs: tuple[Path, ...]) -> CompileResult:
+    """``_load_descriptor_sets_to_result``, with protobuf's own ``RuntimeWarning`` raised.
 
-    Under pure-Python, ``DescriptorPool.Add`` warns before it refuses a file
-    whose symbol another file already defines, and Python prints that warning
-    to stderr with the file's name as the set wrote it. A name holding a
-    newline then started a line of its own, which could read as a stable
-    ``error[lint-...]:`` line. The ``error[lint-pool-conflict]`` line the loader
-    prints next says the same thing, sanitized, so the warning is held back
-    rather than shown twice.
+    Under pure-Python, ``DescriptorPool.Add`` warns when a file defines a
+    symbol the pool already holds. Shown, the warning prints the file's name
+    as the set wrote it, so a name holding a newline would start a line of its
+    own on stderr. And for a symbol defined twice in one file the warning is
+    all the pool gives: it keeps the second definition, and lint would pass
+    over the first. Raised, the warning reaches the loader's handler, which
+    refuses the set with a sanitized ``error[lint-pool-conflict]`` line, as
+    upb refuses it. Other warnings pass through unchanged.
     """
     with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", category=RuntimeWarning, module=r"google\.protobuf")
+        warnings.filterwarnings("error", category=RuntimeWarning, module=r"google\.protobuf")
         return _load_descriptor_sets_to_result(inputs)
