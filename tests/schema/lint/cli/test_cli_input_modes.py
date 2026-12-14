@@ -1284,11 +1284,9 @@ class TestFileNameInsideASetCannotForgeLines:
 # ---------------------------------------------------------------------------
 
 
-def _record_defined_twice(path: Path) -> Path:
+def _record_defined_twice(path: Path, name: str = "u8/twice.proto") -> Path:
     """A set whose one file defines ``u8.Record`` twice, the first with a bad field name."""
-    twice = descriptor_pb2.FileDescriptorProto(
-        name="u8/twice.proto", package="u8", syntax="proto3",
-    )
+    twice = descriptor_pb2.FileDescriptorProto(name=name, package="u8", syntax="proto3")
     for field in ("BadName", "name"):
         twice.message_type.add(name="Record").field.add(
             name=field,
@@ -1312,6 +1310,13 @@ class TestSymbolDefinedTwiceInOneFile:
     def test_the_set_is_refused(self, tmp_path: Path) -> None:
         """On the backend this run uses (upb, or pure-Python in its CI cells)."""
         twice = _record_defined_twice(tmp_path / "twice.pb")
+        result = CliRunner().invoke(lint_main, ["--no-config", str(twice)], catch_exceptions=False)
+        _refused_as_a_pool_conflict(result.exit_code, result.stderr)
+
+    def test_a_file_name_does_not_decide_the_error_code(self, tmp_path: Path) -> None:
+        """The loader reads upb's missing-import wording out of the message, and
+        pure-Python's message holds the file's name."""
+        twice = _record_defined_twice(tmp_path / "twice.pb", "has not been loaded.proto")
         result = CliRunner().invoke(lint_main, ["--no-config", str(twice)], catch_exceptions=False)
         _refused_as_a_pool_conflict(result.exit_code, result.stderr)
 

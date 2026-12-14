@@ -427,7 +427,7 @@ def _load_descriptor_sets_to_result(
             # rather than any of upb's prose markers — so route on the
             # exception type, not on message text. Marker matching stays
             # for upb, whose TypeError text is the only signal it gives.
-            if isinstance(exc, KeyError) or any(
+            if isinstance(exc, KeyError) or not isinstance(exc, RuntimeWarning) and any(
                 marker in msg for marker in _MISSING_IMPORT_MARKERS
             ):
                 error_exit_with_code(

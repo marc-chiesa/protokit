@@ -180,7 +180,9 @@ All notable changes to `protokit` are documented here. Format loosely follows
   [extension_unresolved]: rule 'options/field-behavior-consistent' skipped on
   file …`, `--statistics` printed `runtime-warnings: 1`, and the JSON, SARIF
   and JUnit reports each carried it. None does now. The exit code is
-  unchanged: the rule had nothing to check.
+  unchanged: the rule had nothing to check. One malformed case differs under
+  pure-Python: field options holding a field number protobuf does not allow
+  (above 536,870,911) now exit 2, as upb, which cannot parse them, already did.
 - **BREAKING — a descriptor set holding no file is refused** (audit finding
   C13-C1). On an empty file, or a set holding only fields
   `FileDescriptorSet` does not declare (such as the two bytes `10 01`),
@@ -195,10 +197,10 @@ All notable changes to `protokit` are documented here. Format loosely follows
   ran the custom rules alone and exited by their findings. Each name given
   to `--profile` or in `[tool.protokit.lint] profile` is now checked: one
   that no pack protokit ships and no pack you load declares exits 2 with
-  `error[lint-unknown-profile]` naming it, after the
-  `info[lint-pack-profiles]:` lines, and no report is written. `essentials`
-  (the README's profile with no rules yet) and its alias `minimal` count as
-  known, as does a built-in pack's profile under `--no-builtin-rules`. A
+  `error[lint-unknown-profile]` naming it, after one
+  `info[lint-pack-profiles]:` line per loaded pack, and no report is
+  written. `essentials` (the README's profile with no rules yet) and its
+  alias `minimal` count as known, as does a built-in pack's profile under `--no-builtin-rules`. A
   selection with no rule at all, such as `essentials` alone, still exits 2
   with `error[lint-unknown-profile]`, as in 0.16.0.
 - **A rule pack's profile names can no longer print a lint line of their
@@ -221,8 +223,9 @@ All notable changes to `protokit` are documented here. Format loosely follows
   same; that warning now becomes the `error[lint-pool-conflict]` line,
   sanitized. Exit codes are unchanged, except as the next entry says.
 - **BREAKING — under pure-Python, a descriptor set with a file that defines
-  a message, enum, service or extension twice is refused** (found while
-  fixing E04-X1). upb refuses such a set, two messages called `Record` say, with
+  a message, enum, service or top-level extension twice is refused** (found
+  while fixing E04-X1). upb refuses such a set, two messages called `Record`
+  say, with
   `error[lint-pool-conflict]`. The pure-Python pool only warned and kept the
   second definition, so lint never read the first: 0.16.0 printed protobuf's
   `RuntimeWarning` and exited by the findings, 0 when there were none (2 when
@@ -230,15 +233,17 @@ All notable changes to `protokit` are documented here. Format loosely follows
   now raises that warning while it loads descriptor sets, so pure-Python
   exits 2 with `error[lint-pool-conflict]`, as upb does. `protoc` does not
   write such a set. A name that a second file defines again exits 2 as
-  before; under pure-Python its line no longer ends with protobuf's "Please
-  fix the conflict…" advice. Two fields of one message, or two enum values
-  in one scope, that share a name still load under pure-Python, where
-  protobuf does not warn, and are refused under upb, as in 0.16.0.
+  before. Under pure-Python the `pool-conflict` line may no longer end with
+  protobuf's "Please fix the conflict…" advice. protobuf does not warn about
+  two fields of one message, two enum values in one scope, or two extensions
+  declared inside one message that share a name. Those sets still load under
+  pure-Python and are refused under upb, as in 0.16.0.
 - **`lint --proto` given one file twice lints it once** (audit finding
   E04-C4). `protokit lint --proto a.proto a.proto` (or `a.proto ./a.proto`)
   reported each finding twice, and `--statistics` and the JSON `summary`
   counted both, so a schema with one warning named twice exited 1 under
-  `--max-warnings 1`. Each finding is now reported once.
+  `--max-warnings 1`. Each finding is now reported once, and every count
+  (`filtered_count`, the files `--exclude` dropped) counts the file once.
 
 ### Changed
 
